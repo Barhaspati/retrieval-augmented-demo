@@ -1,34 +1,57 @@
-"""Language model utilities."""
+"""Language model utilities powered by LlamaIndex."""
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any, Dict
 
-from langchain.chat_models.base import BaseChatModel
-from langchain.schema import HumanMessage, SystemMessage
-from langchain_community.chat_models import ChatOpenAI, ChatOllama
+from llama_index.core import Settings
+from llama_index.llms.ollama import Ollama
 
 from . import config
+from .embeddings import get_embed_model
 from .ollama_utils import ensure_ollama_available
 
 
-def get_chat_model(model_name: str | None = None) -> BaseChatModel:
-    """Return a configured chat model for the active backend."""
-    backend = config.LLM_BACKEND
-    model_id = model_name or config.DEFAULT_MODEL
+ANSWER_SYSTEM_PROMPT = """You are an expert analyst that answers questions using the provided context.
+Return a JSON object with the following schema:
+{
+  "answer": string,  // clear and direct answer or "unknown"
+  "confidence": number,  // value between 0 and 1
+  "missing_info": string[]  // list of gaps required to answer fully, empty if none
+}
+Use only the supplied context. If the context does not include the answer, set "answer" to "unknown",
+"confidence" to 0.0, and describe what is missing in "missing_info".
+Respond with valid JSON only."""
 
-    if backend == "openai":
-        return ChatOpenAI(model=model_id, temperature=0)
-    if backend == "ollama":
-        ensure_ollama_available()
-        return ChatOllama(
-            model=model_id,
-            temperature=0,
-            base_url=config.OLLAMA_BASE_URL,
-            format="json",
-            timeout=config.OLLAMA_REQUEST_TIMEOUT,
-        )
-    raise ValueError(f"Unsupported LLM backend: {backend}")
+COMPLETENESS_SYSTEM_PROMPT = """You evaluate the completeness of retrieved context for a question.
+Given the retrieval statistics and snippets, respond with JSON of the form:
+{
+  "completeness": "high" | "medium" | "low",
+  "confidence": number,  // 0-1 estimate of your judgement
+  "gaps": string[],  // specific missing perspectives or details
+  "enrichment_sources": string[]  // suggested locations or data types to gather next
+}
+Be concise and ground your evaluation in the provided statistics."""
+
+
+@lru_cache(maxsize=1)
+def get_chat_model(model_name: str | None = None) -> Ollama:
+    """Return a configured Ollama chat model."""
+    ensure_ollama_available()
+    return Ollama(
+        model=model_name or config.DEFAULT_MODEL,
+        base_url=config.OLLAMA_BASE_URL,
+        request_timeout=config.OLLAMA_REQUEST_TIMEOUT,
+    )
+
+
+def configure_llamaindex() -> None:
+    """Apply shared LlamaIndex settings for embeddings and chunking."""
+    Settings.llm = get_chat_model()
+    Settings.embed_model = get_embed_model()
+    Settings.chunk_size = config.CHUNK_SIZE
+    Settings.chunk_overlap = config.CHUNK_OVERLAP
 
 
 def _coerce_text(value: Any) -> str:
@@ -76,27 +99,25 @@ def _attempt_parse_json(candidate: Any) -> Dict[str, Any] | None:
         return None
 
 
-def ask_json(model: BaseChatModel, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
-    """Ask *model* to answer the *user_prompt* and parse JSON output."""
-    response = model([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+def ask_json(system_prompt: str, user_prompt: str) -> Dict[str, Any]:
+    """Ask the configured LLM for JSON output and parse the response."""
+    model = get_chat_model()
+    prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}"
+    response = model.complete(prompt)
 
-    primary = getattr(response, "content", None)
-    parsed = _attempt_parse_json(primary)
+    parsed = _attempt_parse_json(getattr(response, "text", None))
     if parsed is not None:
         return parsed
 
-    # Some models (e.g. ChatOllama) place the payload inside additional kwargs.
+    parsed = _attempt_parse_json(getattr(response, "raw", None))
+    if parsed is not None:
+        return parsed
+
     extras = getattr(response, "additional_kwargs", {}) or {}
     for key in ("message", "content", "response"):
         if key in extras:
             parsed = _attempt_parse_json(extras[key])
             if parsed is not None:
                 return parsed
-
-    metadata = getattr(response, "response_metadata", {}) or {}
-    if metadata:
-        parsed = _attempt_parse_json(metadata.get("content"))
-        if parsed is not None:
-            return parsed
 
     raise ValueError("Model returned no JSON content in the response.")
