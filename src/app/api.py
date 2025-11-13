@@ -1,0 +1,119 @@
+"""FastAPI application exposing the full knowledge base lifecycle."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from . import config
+from .ingest import ingest_documents
+from .models import (
+    DocumentInfo,
+    DocumentListResponse,
+    HealthResponse,
+    IngestRequest,
+    IngestResponse,
+    QueryRequest,
+    QueryResult,
+    UploadResponse,
+)
+from .retrieval import retrieve_and_answer
+
+
+templates = Jinja2Templates(directory=str(config.BASE_DIR / "templates"))
+
+app = FastAPI(title="Wand AI Knowledge Base", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request) -> HTMLResponse:
+    """Serve the interactive console UI."""
+    return templates.TemplateResponse("index.html", {"request": request})
+
+
+@app.get("/api/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    """Return a lightweight health check payload."""
+    return HealthResponse(ollama_base_url=config.OLLAMA_BASE_URL)
+
+
+@app.get("/api/documents", response_model=DocumentListResponse)
+async def list_documents() -> DocumentListResponse:
+    """List stored documents that are available for ingestion/search."""
+    documents: List[DocumentInfo] = []
+    if config.DOCUMENTS_DIR.exists():
+        for file_path in sorted(config.DOCUMENTS_DIR.glob("**/*")):
+            if not file_path.is_file():
+                continue
+            try:
+                display_path = str(file_path.relative_to(config.BASE_DIR))
+            except ValueError:
+                display_path = str(file_path)
+            documents.append(DocumentInfo(path=display_path, size_bytes=file_path.stat().st_size))
+    return DocumentListResponse(documents=documents)
+
+
+@app.post("/api/upload", response_model=UploadResponse)
+async def upload_documents(
+    files: List[UploadFile] = File(...),
+    auto_ingest: bool = Form(False),
+) -> UploadResponse:
+    """Store uploaded files in the documents directory and optionally ingest them."""
+    saved_files: List[str] = []
+    for upload in files:
+        filename = Path(upload.filename or "").name
+        if not filename:
+            continue
+        destination = config.DOCUMENTS_DIR / filename
+        with destination.open("wb") as handle:
+            contents = await upload.read()
+            handle.write(contents)
+        await upload.close()
+        try:
+            display_path = str(destination.relative_to(config.BASE_DIR))
+        except ValueError:
+            display_path = str(destination)
+        saved_files.append(display_path)
+
+    nodes_ingested = None
+    if auto_ingest and saved_files:
+        nodes_ingested = await run_in_threadpool(ingest_documents, None)
+
+    return UploadResponse(uploaded=saved_files, auto_ingest=auto_ingest, nodes_ingested=nodes_ingested)
+
+
+@app.post("/api/ingest", response_model=IngestResponse)
+async def ingest_endpoint(request: IngestRequest) -> IngestResponse:
+    """Trigger ingestion for either the supplied path or the default documents directory."""
+    try:
+        nodes = await run_in_threadpool(ingest_documents, request.path)
+    except FileNotFoundError as exc:  # pragma: no cover - defensive
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # pragma: no cover - defensive
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return IngestResponse(nodes_ingested=nodes, documents_directory=str(config.DOCUMENTS_DIR))
+
+
+@app.post("/api/query", response_model=QueryResult)
+async def query_endpoint(payload: QueryRequest) -> QueryResult:
+    """Run a knowledge base query and return the structured response."""
+    try:
+        result_dict = await run_in_threadpool(retrieve_and_answer, payload.question)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # pragma: no cover - defensive
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return QueryResult(**result_dict)

@@ -76,6 +76,12 @@ def query(question: str) -> None:
         click.echo(click.style("Retrieval strategy:", bold=True))
         click.echo(strategy)
 
+    context_preview = result.get("context_preview")
+    if context_preview:
+        click.echo()
+        click.echo(click.style("Context excerpts:", bold=True))
+        click.echo(context_preview)
+
 
 def main() -> None:
     cli()

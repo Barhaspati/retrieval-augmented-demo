@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wand AI Knowledge Base</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      body {
+        margin: 0 auto;
+        padding: 2rem 1.5rem 4rem;
+        max-width: 1100px;
+        background: #f9fafb;
+        color: #1f2937;
+      }
+      h1 {
+        margin-bottom: 0.5rem;
+        font-size: 2rem;
+      }
+      h2 {
+        margin-top: 2.5rem;
+        margin-bottom: 0.75rem;
+        font-size: 1.4rem;
+        color: #0f172a;
+      }
+      p.lead {
+        margin-top: 0;
+        color: #475569;
+      }
+      section {
+        background: #ffffff;
+        border-radius: 12px;
+        padding: 1.5rem;
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.06);
+      }
+      section + section {
+        margin-top: 1.5rem;
+      }
+      form {
+        display: grid;
+        gap: 1rem;
+      }
+      label span {
+        display: block;
+        margin-bottom: 0.35rem;
+        font-weight: 600;
+      }
+      input[type="text"],
+      textarea {
+        border: 1px solid #cbd5f5;
+        border-radius: 8px;
+        padding: 0.75rem;
+        font-size: 1rem;
+        width: 100%;
+        box-sizing: border-box;
+      }
+      textarea {
+        min-height: 120px;
+        resize: vertical;
+      }
+      input[type="file"] {
+        font-size: 1rem;
+      }
+      button {
+        justify-self: start;
+        background: #2563eb;
+        color: white;
+        border: none;
+        padding: 0.65rem 1.4rem;
+        border-radius: 8px;
+        font-size: 1rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.2s ease-in-out, transform 0.1s ease-in-out;
+      }
+      button:hover {
+        background: #1d4ed8;
+      }
+      button:active {
+        transform: translateY(1px);
+      }
+      .status {
+        font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+        font-size: 0.95rem;
+        white-space: pre-wrap;
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 1rem;
+        border-radius: 10px;
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 0.15rem 0.6rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        background: #e0f2fe;
+        color: #0369a1;
+      }
+      .flex-row {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+      }
+      .flex-row label {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-weight: 500;
+      }
+      @media (max-width: 720px) {
+        body {
+          padding: 1.5rem 1rem 3rem;
+        }
+        section {
+          padding: 1.2rem;
+        }
+        h1 {
+          font-size: 1.6rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Knowledge Base Control Room</h1>
+      <p class="lead">
+        Upload documents, trigger ingestion, and query the retrieval-augmented knowledge base without leaving your browser.
+      </p>
+    </header>
+
+    <section id="upload-section">
+      <h2>1. Upload documents</h2>
+      <form id="upload-form">
+        <label>
+          <span>Select knowledge base files (Markdown, text, Python)</span>
+          <input type="file" name="files" multiple accept=".txt,.md,.markdown,.rst,.py" />
+        </label>
+        <div class="flex-row">
+          <label>
+            <input type="checkbox" name="auto_ingest" />
+            Auto-ingest after upload
+          </label>
+          <button type="submit">Upload</button>
+        </div>
+      </form>
+      <div id="upload-status" class="status" hidden></div>
+    </section>
+
+    <section id="ingest-section">
+      <h2>2. (Optional) Manual ingestion</h2>
+      <form id="ingest-form">
+        <label>
+          <span>Override documents path (leave blank to use the default)</span>
+          <input type="text" name="path" placeholder="/path/to/documents" />
+        </label>
+        <button type="submit">Run ingestion</button>
+      </form>
+      <div id="ingest-status" class="status" hidden></div>
+    </section>
+
+    <section id="query-section">
+      <h2>3. Ask a question</h2>
+      <form id="query-form">
+        <label>
+          <span>Natural language question</span>
+          <textarea name="question" placeholder="What does Challenge 2 require?"></textarea>
+        </label>
+        <button type="submit">Query knowledge base</button>
+      </form>
+      <div id="query-output" class="status" hidden></div>
+    </section>
+
+    <section id="documents-section">
+      <h2>Current documents <span class="badge" id="document-count">0</span></h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Path</th>
+            <th>Size</th>
+          </tr>
+        </thead>
+        <tbody id="document-list">
+          <tr><td colspan="2">No documents found.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <script>
+      const uploadForm = document.getElementById("upload-form");
+      const uploadStatus = document.getElementById("upload-status");
+      const ingestForm = document.getElementById("ingest-form");
+      const ingestStatus = document.getElementById("ingest-status");
+      const queryForm = document.getElementById("query-form");
+      const queryOutput = document.getElementById("query-output");
+      const documentList = document.getElementById("document-list");
+      const documentCount = document.getElementById("document-count");
+
+      function showStatus(element, message) {
+        element.textContent = message;
+        element.hidden = false;
+      }
+
+      function hideStatus(element) {
+        element.hidden = true;
+        element.textContent = "";
+      }
+
+      function formatBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+        const units = ["B", "KB", "MB", "GB"];
+        let value = bytes;
+        let unit = units.shift();
+        while (value >= 1024 && units.length) {
+          value /= 1024;
+          unit = units.shift();
+        }
+        return `${value.toFixed(value >= 10 ? 0 : 1)} ${unit}`;
+      }
+
+      async function refreshDocuments() {
+        try {
+          const response = await fetch("/api/documents");
+          const data = await response.json();
+          const docs = data.documents ?? [];
+          documentCount.textContent = docs.length;
+          if (!docs.length) {
+            documentList.innerHTML = '<tr><td colspan="2">No documents found.</td></tr>';
+            return;
+          }
+          documentList.innerHTML = docs
+            .map(
+              (doc) =>
+                `<tr><td>${doc.path}</td><td>${formatBytes(doc.size_bytes)}</td></tr>`
+            )
+            .join("\n");
+        } catch (error) {
+          console.error(error);
+        }
+      }
+
+      uploadForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideStatus(uploadStatus);
+        const formData = new FormData(uploadForm);
+        const files = formData.getAll("files");
+        if (!files.length || !files[0].name) {
+          showStatus(uploadStatus, "Please choose at least one file to upload.");
+          return;
+        }
+        showStatus(uploadStatus, "Uploading documents…");
+        try {
+          const response = await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
+          });
+          if (!response.ok) {
+            throw new Error(`Upload failed: ${response.statusText}`);
+          }
+          const payload = await response.json();
+          const uploaded = payload.uploaded?.join("\n") || "No files saved.";
+          const ingestion = payload.nodes_ingested != null ? `\nIngested nodes: ${payload.nodes_ingested}` : "";
+          showStatus(uploadStatus, `Uploaded files:\n${uploaded}${ingestion}`);
+          await refreshDocuments();
+        } catch (error) {
+          console.error(error);
+          showStatus(uploadStatus, `Upload error: ${error.message}`);
+        }
+      });
+
+      ingestForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideStatus(ingestStatus);
+        const formData = new FormData(ingestForm);
+        const payload = { path: formData.get("path") || null };
+        showStatus(ingestStatus, "Starting ingestion…");
+        try {
+          const response = await fetch("/api/ingest", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || "Ingestion failed");
+          }
+          showStatus(
+            ingestStatus,
+            `Ingestion complete. Nodes ingested: ${data.nodes_ingested}\nDocuments directory: ${data.documents_directory}`
+          );
+          await refreshDocuments();
+        } catch (error) {
+          console.error(error);
+          showStatus(ingestStatus, `Ingestion error: ${error.message}`);
+        }
+      });
+
+      queryForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideStatus(queryOutput);
+        const formData = new FormData(queryForm);
+        const question = (formData.get("question") || "").trim();
+        if (!question) {
+          showStatus(queryOutput, "Please enter a question to query the knowledge base.");
+          return;
+        }
+        showStatus(queryOutput, "Retrieving answer…");
+        try {
+          const response = await fetch("/api/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question }),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || "Query failed");
+          }
+          const formatted = JSON.stringify(data, null, 2);
+          showStatus(queryOutput, formatted);
+        } catch (error) {
+          console.error(error);
+          showStatus(queryOutput, `Query error: ${error.message}`);
+        }
+      });
+
+      refreshDocuments();
+    </script>
+  </body>
+</html>

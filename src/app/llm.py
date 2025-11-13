@@ -13,26 +13,29 @@ from .embeddings import get_embed_model
 from .ollama_utils import ensure_ollama_available
 
 
-ANSWER_SYSTEM_PROMPT = """You are an expert analyst that answers questions using the provided context.
+ANSWER_SYSTEM_PROMPT = """You are an expert analyst that answers questions using the provided context payload.
+The payload is JSON containing the user's question and an array of context snippets.
 Return a JSON object with the following schema:
 {
   "answer": string,  // clear and direct answer or "unknown"
   "confidence": number,  // value between 0 and 1
   "missing_info": string[]  // list of gaps required to answer fully, empty if none
 }
-Use only the supplied context. If the context does not include the answer, set "answer" to "unknown",
-"confidence" to 0.0, and describe what is missing in "missing_info".
-Respond with valid JSON only."""
+Use only information that appears in the snippets. If the snippets do not contain enough data,
+set "answer" to "unknown", set "confidence" to 0.0, and describe what is missing in "missing_info".
+Provide a grounded answer that explicitly contrasts the relevant concepts when multiple challenges
+are mentioned. Respond with valid JSON only."""
 
-COMPLETENESS_SYSTEM_PROMPT = """You evaluate the completeness of retrieved context for a question.
-Given the retrieval statistics and snippets, respond with JSON of the form:
+COMPLETENESS_SYSTEM_PROMPT = """You evaluate whether the retrieved snippets are sufficient for a question.
+The payload is JSON containing the question, snippet list, and retrieval statistics.
+Respond with JSON of the form:
 {
   "completeness": "high" | "medium" | "low",
   "confidence": number,  // 0-1 estimate of your judgement
   "gaps": string[],  // specific missing perspectives or details
   "enrichment_sources": string[]  // suggested locations or data types to gather next
 }
-Be concise and ground your evaluation in the provided statistics."""
+Base your assessment strictly on the snippets and their coverage."""
 
 
 @lru_cache(maxsize=1)

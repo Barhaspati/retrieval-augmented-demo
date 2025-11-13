@@ -6,10 +6,10 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
-3. **Straightforward ingestion workflow** driven by LlamaIndex readers and node parsers with status callbacks for CLI feedback.
-4. **Structured answer synthesis** that keeps the JSON `{answer, confidence, missing_info}` contract plus a completeness assessment prompt.
-5. **LlamaIndex-powered retrieval** with metadata-rich source reporting for transparency during debugging or demos.
-6. **CLI interface** (`python -m app.cli`) that echoes ingestion progress and prints structured answers with retrieved sources and stats.
+3. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
+4. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
+5. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
+6. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
 
 ## Setup
 
@@ -32,6 +32,8 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 ## Usage
 
+### CLI workflow
+
 1. Place `.txt`, `.md`, `.markdown`, `.rst`, or `.py` files inside the `documents/` folder (or pass a custom path).
 2. Ingest the documents:
 
@@ -53,6 +55,22 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
    - Completeness assessment with gaps and enrichment suggestions
    - Context statistics (document count, similarity scores, character totals)
    - Retrieval strategy (`llamaindex_vector_search`)
+   - Context excerpts summarising each retrieved node
+
+### FastAPI web console
+
+Launch the interactive dashboard:
+
+```bash
+python -m app.server
+```
+
+Visit <http://localhost:8000> to:
+
+- Upload documents (with optional auto-ingestion)
+- Trigger ingestion manually for any folder
+- Ask questions through the `/api/query` pipeline
+- Inspect the current document inventory and query responses
 
 ## Project Structure
 
@@ -60,11 +78,16 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 src/
   app/
     cli.py            # CLI entrypoint
+    api.py            # FastAPI application with HTML + JSON routes
     config.py         # Paths and tunable settings
     embeddings.py     # LlamaIndex Ollama embedding factory
     ingest.py         # LlamaIndex document loading + chunking pipeline
+    models.py         # Shared Pydantic request/response models
     llm.py            # Ollama-backed LLM helpers + shared prompts
     retrieval.py      # LlamaIndex retrieval + structured answer/completeness chain
+    server.py         # Convenience launcher for the FastAPI app
+  templates/
+    index.html        # Browser UI for upload/ingest/query lifecycle
 requirements.txt
 README.md
 ```
