@@ -1,15 +1,15 @@
 # Retrieval-Augmented QA Demo
 
-This project provides a minimal LangChain-based retrieval-augmented question answering (RAG) pipeline. It supports ingesting local documents into a persistent Chroma vector store, querying them with an LLM, and receiving structured answers with completeness assessments and enrichment suggestions.
+This project provides a LangChain-based retrieval-augmented question answering (RAG) pipeline tailored to **Challenge 2** from `challange.md`. It supports ingesting local documents into a persistent Chroma vector store, querying them with a local Ollama model by default, and receiving structured answers with completeness assessments and enrichment suggestions.
 
 ## Features
 
-1. **LangChain scaffold** using a persistent in-process Chroma vector store with sentence-transformer embeddings.
-2. **Flexible LLM backend** supporting OpenAI APIs or local Ollama chat models.
-3. **Document ingestion pipeline** that loads, chunks, embeds, and stores supported text and markdown files.
-4. **Structured retrieval chain** that prompts the LLM to return JSON `{answer, confidence, missing_info}`.
-5. **Completeness check** that evaluates retrieval statistics and requests enrichment suggestions from the LLM.
-6. **CLI interface** (`python -m app.cli`) that shows the query, retrieved sources, structured answer, completeness report, and context statistics.
+1. **Persistent vector store** powered by Chroma with Ollama-based embeddings (FastEmbed and Hugging Face fallbacks remain available).
+2. **Local-first LLM backend** configured for Ollama by default (OpenAI can be enabled via configuration).
+3. **Document ingestion pipeline** with progress reporting, batch uploads, and graceful error handling for embedding failures.
+4. **Structured retrieval chain** that prompts the LLM to return JSON `{answer, confidence, missing_info}` and a separate completeness assessment.
+5. **Fallback-aware retrieval** that automatically downgrades to alternative strategies when similarity search yields no results.
+6. **CLI interface** (`python -m app.cli`) that streams ingestion progress, surfaces retrieval strategies, and prints structured answers.
 
 ## Setup
 
@@ -20,22 +20,19 @@ This project provides a minimal LangChain-based retrieval-augmented question ans
    pip install -r requirements.txt
    ```
 
-3. Provide an OpenAI API key (default backend) or configure Ollama:
+3. Configure the language model backend.
+
+   The application now defaults to Ollama and expects the embedding (`nomic-embed-text`) and chat (`qwen2:1.5b`) models to be pulled locally. Ensure `ollama serve` is running and run `ollama pull nomic-embed-text` plus your chosen chat model before starting.
 
    ```bash
-   # OpenAI (default)
-   export OPENAI_API_KEY="sk-..."
-
-   # --- or ---
-
-   # Ollama (requires local Ollama runtime and model pull)
+   # Ollama (default)
    export APP_LLM_BACKEND="ollama"
-   export APP_MODEL="llama2"
-   # Optional if your Ollama server is remote
-   export APP_OLLAMA_BASE_URL="http://localhost:11434"
+   export APP_MODEL="qwen2:1.5b"           # override to match a locally installed chat model
+   export APP_EMBEDDING_MODEL="nomic-embed-text"  # override if you prefer a different embedding model
+   export APP_OLLAMA_BASE_URL="http://localhost:11434"  # adjust when Ollama runs remotely
    ```
 
-   You can optionally customise configuration via environment variables (see `src/app/config.py`).
+   To use OpenAI instead, set `APP_LLM_BACKEND=openai` and provide `OPENAI_API_KEY`. Additional embedding backends (FastEmbed, Hugging Face local, Hugging Face Hub) can be selected with `APP_EMBEDDING_BACKEND`. See `src/app/config.py` for all tunable settings.
 
 ## Usage
 
@@ -59,6 +56,7 @@ This project provides a minimal LangChain-based retrieval-augmented question ans
    - Structured JSON answer `{answer, confidence, missing_info}`
    - Completeness assessment with gaps and enrichment suggestions
    - Context statistics (document count, similarity scores, character totals)
+   - Retrieval strategy (e.g. relevance scoring, plain similarity, collection snapshot)
 
 ## Project Structure
 

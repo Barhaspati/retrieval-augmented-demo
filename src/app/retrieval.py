@@ -59,9 +59,39 @@ def _context_statistics(scored_docs: List[Tuple[Document, float]]) -> Dict[str, 
     }
 
 
-def _run_similarity_search(question: str) -> List[Tuple[Document, float]]:
+def _fetch_collection_snapshot(vectorstore, limit: int) -> List[Document]:
+    """Return up to *limit* raw documents from the underlying collection."""
+    if not hasattr(vectorstore, "_collection"):
+        return []
+
+    collection = vectorstore._collection
+    try:
+        count = collection.count()
+    except Exception:  # pragma: no cover - defensive
+        return []
+
+    if not count:
+        return []
+
+    try:
+        raw = collection.get(include=["documents", "metadatas"], limit=min(limit, count))
+    except Exception:  # pragma: no cover - defensive
+        return []
+
+    documents: List[str] = raw.get("documents") or []
+    metadatas: List[Dict[str, Any]] = raw.get("metadatas") or [{}] * len(documents)
+    fallback_docs: List[Document] = []
+    for text, metadata in zip(documents, metadatas):
+        if text is None:
+            continue
+        fallback_docs.append(Document(page_content=text, metadata=metadata or {}))
+    return fallback_docs
+
+
+def _run_similarity_search(question: str) -> Tuple[List[Tuple[Document, float]], str]:
     """Return documents paired with relevance scores, falling back if necessary."""
     vectorstore = get_vectorstore()
+    strategy = "similarity_with_relevance"
     try:
         scored_docs = vectorstore.similarity_search_with_relevance_scores(question, k=4)
     except AttributeError:  # pragma: no cover - backend without scoring helper
@@ -69,14 +99,22 @@ def _run_similarity_search(question: str) -> List[Tuple[Document, float]]:
 
     if not scored_docs:
         fallback_docs = vectorstore.similarity_search(question, k=4)
-        scored_docs = [(doc, 0.0) for doc in fallback_docs]
+        if fallback_docs:
+            strategy = "similarity"
+            scored_docs = [(doc, 0.0) for doc in fallback_docs]
 
-    return scored_docs
+    if not scored_docs:
+        fallback_docs = _fetch_collection_snapshot(vectorstore, limit=4)
+        if fallback_docs:
+            strategy = "collection_snapshot"
+            scored_docs = [(doc, 0.0) for doc in fallback_docs]
+
+    return scored_docs, strategy
 
 
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
     """Run the retrieval pipeline and return structured outputs."""
-    scored_docs = _run_similarity_search(question)
+    scored_docs, retrieval_strategy = _run_similarity_search(question)
     documents = [doc for doc, _ in scored_docs]
 
     context = _format_context(documents) if documents else "No documents retrieved."
@@ -122,4 +160,5 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         "completeness": completeness_json,
         "sources": sources,
         "context_stats": context_stats,
+        "retrieval_strategy": retrieval_strategy,
     }

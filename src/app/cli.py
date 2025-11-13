@@ -86,6 +86,12 @@ def query(question: str) -> None:
     click.echo(click.style("Context stats:", bold=True))
     click.echo(json.dumps(result["context_stats"], indent=2))
 
+    strategy = result.get("retrieval_strategy")
+    if strategy:
+        click.echo()
+        click.echo(click.style("Retrieval strategy:", bold=True))
+        click.echo(strategy)
+
 
 def main() -> None:
     cli()
