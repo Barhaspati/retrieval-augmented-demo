@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
 import click
+from tqdm.auto import tqdm
 
 from . import config
 from .ingest import ingest_documents
@@ -21,7 +22,34 @@ def cli() -> None:
 def ingest(path: Optional[str]) -> None:
     """Ingest documents from PATH (defaults to ./documents)."""
     target = path or str(config.DOCUMENTS_DIR)
-    chunk_count = ingest_documents(target, status_callback=click.echo)
+    progress_bar: Optional[Any] = None
+
+    def handle_status(message: str) -> None:
+        if progress_bar is not None:
+            progress_bar.write(message)
+        else:
+            click.echo(message)
+
+    def handle_progress(completed: int, total: int) -> None:
+        nonlocal progress_bar
+        if progress_bar is None:
+            progress_bar = tqdm(total=total, unit="chunk", leave=False)
+        progress_bar.n = completed
+        progress_bar.refresh()
+        if completed >= total:
+            progress_bar.close()
+            progress_bar = None
+
+    try:
+        chunk_count = ingest_documents(
+            target,
+            status_callback=handle_status,
+            progress_callback=handle_progress,
+        )
+    finally:
+        if progress_bar is not None:
+            progress_bar.close()
+
     click.echo(click.style(f"Finished ingesting {chunk_count} chunks from {target}.", bold=True))
 
 
@@ -29,7 +57,11 @@ def ingest(path: Optional[str]) -> None:
 @click.argument("question", type=str)
 def query(question: str) -> None:
     """Query the knowledge base with QUESTION."""
-    result = retrieve_and_answer(question)
+    try:
+        result = retrieve_and_answer(question)
+    except Exception as exc:  # pragma: no cover - CLI robustness
+        click.echo(click.style(f"Error while querying: {exc}", fg="red"), err=True)
+        raise SystemExit(1) from exc
 
     click.echo(click.style("Question:", bold=True))
     click.echo(result["question"])

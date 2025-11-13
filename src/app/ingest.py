@@ -15,6 +15,7 @@ SUPPORTED_EXTENSIONS = {".txt", ".md", ".markdown", ".rst", ".py"}
 
 
 StatusCallback = Callable[[str], None]
+ProgressCallback = Callable[[int, int], None]
 
 
 def _notify(callback: Optional[StatusCallback], message: str) -> None:
@@ -53,7 +54,19 @@ def chunk_documents(documents: List[Document]) -> List[Document]:
     return splitter.split_documents(documents)
 
 
-def ingest_path(path: Path, status_callback: Optional[StatusCallback] = None) -> int:
+def _batched(documents: List[Document], size: int) -> Iterable[List[Document]]:
+    """Yield *documents* in batches of *size*."""
+    for start in range(0, len(documents), size):
+        end = start + size
+        yield documents[start:end]
+
+
+def ingest_path(
+    path: Path,
+    *,
+    status_callback: Optional[StatusCallback] = None,
+    progress_callback: Optional[ProgressCallback] = None,
+) -> int:
     """Ingest documents from *path* into the vector store."""
     _notify(status_callback, f"Scanning {path} for supported documents...")
     docs = list(iter_documents(path))
@@ -65,8 +78,20 @@ def ingest_path(path: Path, status_callback: Optional[StatusCallback] = None) ->
     chunks = chunk_documents(docs)
     _notify(status_callback, f"Created {len(chunks)} chunks. Updating vector store...")
     vectorstore = get_vectorstore()
+    total_chunks = len(chunks)
     _notify(status_callback, "Adding chunks to the vector store (this can take a while)...")
-    vectorstore.add_documents(chunks)
+
+    if total_chunks and progress_callback is not None:
+        progress_callback(0, total_chunks)
+
+    batch_size = max(1, config.INGEST_BATCH_SIZE)
+    processed = 0
+    for batch in _batched(chunks, batch_size):
+        vectorstore.add_documents(batch)
+        processed += len(batch)
+        if progress_callback is not None:
+            progress_callback(processed, total_chunks)
+
     _notify(status_callback, "Persisting vector store to disk...")
     vectorstore.persist()
     _notify(status_callback, "Ingestion complete.")
@@ -74,7 +99,10 @@ def ingest_path(path: Path, status_callback: Optional[StatusCallback] = None) ->
 
 
 def ingest_documents(
-    path: str | None = None, *, status_callback: Optional[StatusCallback] = None
+    path: str | None = None,
+    *,
+    status_callback: Optional[StatusCallback] = None,
+    progress_callback: Optional[ProgressCallback] = None,
 ) -> int:
     """Public ingestion entry point."""
     target = Path(path) if path else config.DOCUMENTS_DIR
@@ -82,4 +110,8 @@ def ingest_documents(
         _notify(status_callback, f"Aborting ingestion. No documents found at {target}.")
         raise FileNotFoundError(f"No documents found at {target}")
     _notify(status_callback, f"Starting ingestion from {target}...")
-    return ingest_path(target, status_callback=status_callback)
+    return ingest_path(
+        target,
+        status_callback=status_callback,
+        progress_callback=progress_callback,
+    )

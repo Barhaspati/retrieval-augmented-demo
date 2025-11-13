@@ -7,3 +7,4 @@ python-dotenv==1.0.1
 ollama==0.1.7
 dill>=0.3.6
 fastembed>=0.2.0
+tqdm>=4.66
