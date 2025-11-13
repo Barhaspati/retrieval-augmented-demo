@@ -59,10 +59,24 @@ def _context_statistics(scored_docs: List[Tuple[Document, float]]) -> Dict[str, 
     }
 
 
+def _run_similarity_search(question: str) -> List[Tuple[Document, float]]:
+    """Return documents paired with relevance scores, falling back if necessary."""
+    vectorstore = get_vectorstore()
+    try:
+        scored_docs = vectorstore.similarity_search_with_relevance_scores(question, k=4)
+    except AttributeError:  # pragma: no cover - backend without scoring helper
+        scored_docs = []
+
+    if not scored_docs:
+        fallback_docs = vectorstore.similarity_search(question, k=4)
+        scored_docs = [(doc, 0.0) for doc in fallback_docs]
+
+    return scored_docs
+
+
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
     """Run the retrieval pipeline and return structured outputs."""
-    vectorstore = get_vectorstore()
-    scored_docs = vectorstore.similarity_search_with_relevance_scores(question, k=4)
+    scored_docs = _run_similarity_search(question)
     documents = [doc for doc, _ in scored_docs]
 
     context = _format_context(documents) if documents else "No documents retrieved."
