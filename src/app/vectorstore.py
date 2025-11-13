@@ -1,7 +1,7 @@
 """Vector store helpers."""
 from __future__ import annotations
 
-from langchain.vectorstores import Chroma
+from langchain_community.vectorstores import Chroma
 
 from . import config
 from .embeddings import get_embeddings

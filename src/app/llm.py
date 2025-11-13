@@ -4,10 +4,9 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
-from langchain.chat_models import ChatOpenAI
 from langchain.chat_models.base import BaseChatModel
-from langchain_community.chat_models import ChatOllama
 from langchain.schema import HumanMessage, SystemMessage
+from langchain_community.chat_models import ChatOpenAI, ChatOllama
 
 from . import config
 
