@@ -11,7 +11,13 @@ from . import config
 
 def create_index(nodes: Sequence[BaseNode]) -> VectorStoreIndex:
     """Create and persist a `VectorStoreIndex` from *nodes*."""
-    storage_context = StorageContext.from_defaults(persist_dir=str(config.PERSIST_DIR))
+    # When building a brand new index we construct the storage context without a
+    # ``persist_dir``. Passing a path to ``from_defaults`` forces LlamaIndex to
+    # load existing docstore/index metadata, which fails on the very first
+    # ingestion because the JSON files are not present yet. Instead we create a
+    # fresh context and only supply the persistence directory during the final
+    # ``persist`` call.
+    storage_context = StorageContext.from_defaults()
     index = VectorStoreIndex(nodes, storage_context=storage_context, show_progress=True)
     storage_context.persist(persist_dir=str(config.PERSIST_DIR))
     return index
