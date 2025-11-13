@@ -1,15 +1,15 @@
 # Retrieval-Augmented QA Demo
 
-This project provides a minimal LangChain-based retrieval-augmented question answering (RAG) pipeline. It supports ingesting local documents into a persistent Chroma vector store, querying them with an LLM, and receiving structured answers with completeness assessments and enrichment suggestions.
+This project now uses **LlamaIndex** end-to-end for the retrieval-augmented question answering (RAG) workflow described in **Challenge 2** from `challange.md`. Documents are chunked and embedded with Ollama locally, persisted as a LlamaIndex vector store, and queried through the same Ollama runtime to produce structured answers and completeness checks.
 
 ## Features
 
-1. **LangChain scaffold** using a persistent in-process Chroma vector store with sentence-transformer embeddings.
-2. **Flexible LLM backend** supporting OpenAI APIs or local Ollama chat models.
-3. **Document ingestion pipeline** that loads, chunks, embeds, and stores supported text and markdown files.
-4. **Structured retrieval chain** that prompts the LLM to return JSON `{answer, confidence, missing_info}`.
-5. **Completeness check** that evaluates retrieval statistics and requests enrichment suggestions from the LLM.
-6. **CLI interface** (`python -m app.cli`) that shows the query, retrieved sources, structured answer, completeness report, and context statistics.
+1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
+2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
+3. **Straightforward ingestion workflow** driven by LlamaIndex readers and node parsers with status callbacks for CLI feedback.
+4. **Structured answer synthesis** that keeps the JSON `{answer, confidence, missing_info}` contract plus a completeness assessment prompt.
+5. **LlamaIndex-powered retrieval** with metadata-rich source reporting for transparency during debugging or demos.
+6. **CLI interface** (`python -m app.cli`) that echoes ingestion progress and prints structured answers with retrieved sources and stats.
 
 ## Setup
 
@@ -20,22 +20,15 @@ This project provides a minimal LangChain-based retrieval-augmented question ans
    pip install -r requirements.txt
    ```
 
-3. Provide an OpenAI API key (default backend) or configure Ollama:
+3. Pull the required Ollama models and ensure the daemon is running.
 
    ```bash
-   # OpenAI (default)
-   export OPENAI_API_KEY="sk-..."
-
-   # --- or ---
-
-   # Ollama (requires local Ollama runtime and model pull)
-   export APP_LLM_BACKEND="ollama"
-   export APP_MODEL="llama2"
-   # Optional if your Ollama server is remote
-   export APP_OLLAMA_BASE_URL="http://localhost:11434"
+   ollama pull nomic-embed-text   # embedding model used during ingestion
+   ollama pull qwen2:1.5b         # default chat model for answering questions
+   ollama serve                   # start the Ollama HTTP service
    ```
 
-   You can optionally customise configuration via environment variables (see `src/app/config.py`).
+   Override the defaults with `APP_EMBEDDING_MODEL` or `APP_MODEL` if you prefer different Ollama models. The service URL and timeouts can be adjusted through the environment variables in `src/app/config.py`.
 
 ## Usage
 
@@ -59,6 +52,7 @@ This project provides a minimal LangChain-based retrieval-augmented question ans
    - Structured JSON answer `{answer, confidence, missing_info}`
    - Completeness assessment with gaps and enrichment suggestions
    - Context statistics (document count, similarity scores, character totals)
+   - Retrieval strategy (`llamaindex_vector_search`)
 
 ## Project Structure
 
@@ -67,10 +61,10 @@ src/
   app/
     cli.py            # CLI entrypoint
     config.py         # Paths and tunable settings
-    embeddings.py     # Embedding factory (sentence-transformers)
-    ingest.py         # Document loading + chunking pipeline
-    llm.py            # Helper for LLM invocations
-    retrieval.py      # Retrieval + answer + completeness chain
+    embeddings.py     # LlamaIndex Ollama embedding factory
+    ingest.py         # LlamaIndex document loading + chunking pipeline
+    llm.py            # Ollama-backed LLM helpers + shared prompts
+    retrieval.py      # LlamaIndex retrieval + structured answer/completeness chain
 requirements.txt
 README.md
 ```

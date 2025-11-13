@@ -21,15 +21,32 @@ def cli() -> None:
 def ingest(path: Optional[str]) -> None:
     """Ingest documents from PATH (defaults to ./documents)."""
     target = path or str(config.DOCUMENTS_DIR)
-    chunk_count = ingest_documents(target)
-    click.echo(f"Ingested {chunk_count} chunks from {target}.")
+
+    def handle_status(message: str) -> None:
+        click.echo(message)
+
+    try:
+        chunk_count = ingest_documents(
+            target,
+            status_callback=handle_status,
+        )
+    except Exception as exc:  # pragma: no cover - CLI robustness
+        click.echo(click.style(f"Error while ingesting: {exc}", fg="red"), err=True)
+        raise SystemExit(1) from exc
+
+    click.echo(click.style(f"Finished ingesting {chunk_count} nodes from {target}.", bold=True))
 
 
 @cli.command()
 @click.argument("question", type=str)
 def query(question: str) -> None:
     """Query the knowledge base with QUESTION."""
-    result = retrieve_and_answer(question)
+    click.echo(click.style("Querying the knowledge base...", fg="cyan"))
+    try:
+        result = retrieve_and_answer(question)
+    except Exception as exc:  # pragma: no cover - CLI robustness
+        click.echo(click.style(f"Error while querying: {exc}", fg="red"), err=True)
+        raise SystemExit(1) from exc
 
     click.echo(click.style("Question:", bold=True))
     click.echo(result["question"])
@@ -52,6 +69,12 @@ def query(question: str) -> None:
     click.echo()
     click.echo(click.style("Context stats:", bold=True))
     click.echo(json.dumps(result["context_stats"], indent=2))
+
+    strategy = result.get("retrieval_strategy")
+    if strategy:
+        click.echo()
+        click.echo(click.style("Retrieval strategy:", bold=True))
+        click.echo(strategy)
 
 
 def main() -> None:
