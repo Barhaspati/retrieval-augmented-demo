@@ -1,6 +1,7 @@
 """Embedding utilities."""
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from typing import Final
 
@@ -9,7 +10,13 @@ from langchain_core.embeddings import Embeddings
 
 from . import config
 
-_SUPPORTED_BACKENDS: Final = {"fastembed", "huggingface"}
+logger = logging.getLogger(__name__)
+
+_SUPPORTED_BACKENDS: Final = {"auto", "fastembed", "huggingface"}
+
+
+class FastEmbedUnavailable(RuntimeError):
+    """Raised when the FastEmbed backend cannot be loaded."""
 
 
 def _fastembed() -> FastEmbedEmbeddings:
@@ -19,6 +26,12 @@ def _fastembed() -> FastEmbedEmbeddings:
         raise RuntimeError(
             "FastEmbed could not load the configured model. "
             "Ensure the model name is supported (e.g. 'BAAI/bge-small-en-v1.5')."
+        ) from exc
+    except (ImportError, OSError) as exc:  # pragma: no cover - defensive
+        raise FastEmbedUnavailable(
+            "FastEmbed dependencies are unavailable. "
+            "Install the optional requirements or switch to the HuggingFace backend "
+            "by setting APP_EMBEDDING_BACKEND=huggingface."
         ) from exc
 
 
@@ -39,6 +52,12 @@ def _huggingface() -> HuggingFaceEmbeddings:
 def get_embeddings() -> Embeddings:
     """Return a cached embedding function."""
     backend = config.EMBEDDING_BACKEND
+    if backend == "auto":
+        try:
+            return _fastembed()
+        except FastEmbedUnavailable as exc:
+            logger.warning("FastEmbed backend unavailable (%s); falling back to HuggingFace.", exc)
+            return _huggingface()
     if backend == "fastembed":
         return _fastembed()
     if backend == "huggingface":
