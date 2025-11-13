@@ -19,6 +19,8 @@ INGEST_BATCH_SIZE = int(os.getenv("APP_INGEST_BATCH_SIZE", "8"))
 LLM_BACKEND = os.getenv("APP_LLM_BACKEND", "ollama").lower()
 DEFAULT_MODEL = os.getenv("APP_MODEL", "qwen2:1.5b")
 OLLAMA_BASE_URL = os.getenv("APP_OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_CONNECT_TIMEOUT = float(os.getenv("APP_OLLAMA_CONNECT_TIMEOUT", "5"))
+OLLAMA_REQUEST_TIMEOUT = float(os.getenv("APP_OLLAMA_REQUEST_TIMEOUT", "60"))
 
 
 for directory in (DATA_DIR, DOCUMENTS_DIR, PERSIST_DIR):

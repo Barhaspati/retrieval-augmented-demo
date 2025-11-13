@@ -8,11 +8,11 @@ from langchain_community.embeddings import (
     FastEmbedEmbeddings,
     HuggingFaceEmbeddings,
     HuggingFaceHubEmbeddings,
-    OllamaEmbeddings,
 )
 from langchain_core.embeddings import Embeddings
 
 from . import config
+from .ollama_utils import OllamaTextEmbeddings, ensure_ollama_available
 
 _SUPPORTED_BACKENDS: Final = {
     "auto",
@@ -23,10 +23,6 @@ _SUPPORTED_BACKENDS: Final = {
 }
 
 
-class OllamaUnavailable(RuntimeError):
-    """Raised when the Ollama backend cannot be reached."""
-
-
 class FastEmbedUnavailable(RuntimeError):
     """Raised when the FastEmbed backend cannot be loaded."""
 
@@ -35,23 +31,14 @@ class HuggingFaceUnavailable(RuntimeError):
     """Raised when the local HuggingFace backend cannot be loaded."""
 
 
-def _ollama() -> OllamaEmbeddings:
-    try:
-        return OllamaEmbeddings(
-            model=config.EMBEDDING_MODEL,
-            base_url=config.OLLAMA_BASE_URL,
-        )
-    except (ConnectionError, TimeoutError, OSError) as exc:  # pragma: no cover - defensive
-        raise OllamaUnavailable(
-            "Ollama embeddings require a running Ollama server. "
-            "Start Ollama (e.g. `ollama serve`) and ensure the model is pulled, "
-            "or switch APP_EMBEDDING_BACKEND to another supported backend."
-        ) from exc
-    except Exception as exc:  # pragma: no cover - defensive
-        raise OllamaUnavailable(
-            "Failed to initialize Ollama embeddings. Confirm the model name is valid "
-            "and the Ollama service is reachable."
-        ) from exc
+def _ollama() -> Embeddings:
+    ensure_ollama_available()
+    return OllamaTextEmbeddings(
+        model=config.EMBEDDING_MODEL,
+        base_url=config.OLLAMA_BASE_URL,
+        connect_timeout=config.OLLAMA_CONNECT_TIMEOUT,
+        read_timeout=config.OLLAMA_REQUEST_TIMEOUT,
+    )
 
 
 def _fastembed() -> FastEmbedEmbeddings:

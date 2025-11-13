@@ -33,9 +33,9 @@ def ingest(path: Optional[str]) -> None:
     def handle_progress(completed: int, total: int) -> None:
         nonlocal progress_bar
         if progress_bar is None:
-            progress_bar = tqdm(total=total, unit="chunk", leave=False)
-        progress_bar.n = completed
-        progress_bar.refresh()
+            progress_bar = tqdm(total=total, unit="chunk", leave=True)
+        progress_bar.total = total
+        progress_bar.update(max(0, completed - progress_bar.n))
         if completed >= total:
             progress_bar.close()
             progress_bar = None

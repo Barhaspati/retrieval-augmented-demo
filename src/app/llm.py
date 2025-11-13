@@ -9,6 +9,7 @@ from langchain.schema import HumanMessage, SystemMessage
 from langchain_community.chat_models import ChatOpenAI, ChatOllama
 
 from . import config
+from .ollama_utils import ensure_ollama_available
 
 
 def get_chat_model(model_name: str | None = None) -> BaseChatModel:
@@ -19,11 +20,13 @@ def get_chat_model(model_name: str | None = None) -> BaseChatModel:
     if backend == "openai":
         return ChatOpenAI(model=model_id, temperature=0)
     if backend == "ollama":
+        ensure_ollama_available()
         return ChatOllama(
             model=model_id,
             temperature=0,
             base_url=config.OLLAMA_BASE_URL,
             format="json",
+            timeout=config.OLLAMA_REQUEST_TIMEOUT,
         )
     raise ValueError(f"Unsupported LLM backend: {backend}")
 
