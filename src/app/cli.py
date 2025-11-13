@@ -21,8 +21,8 @@ def cli() -> None:
 def ingest(path: Optional[str]) -> None:
     """Ingest documents from PATH (defaults to ./documents)."""
     target = path or str(config.DOCUMENTS_DIR)
-    chunk_count = ingest_documents(target)
-    click.echo(f"Ingested {chunk_count} chunks from {target}.")
+    chunk_count = ingest_documents(target, status_callback=click.echo)
+    click.echo(click.style(f"Finished ingesting {chunk_count} chunks from {target}.", bold=True))
 
 
 @cli.command()

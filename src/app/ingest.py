@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, List
+from typing import Callable, Iterable, List, Optional
 
 from langchain.docstore.document import Document
 from langchain.text_splitter import RecursiveCharacterTextSplitter
@@ -12,6 +12,16 @@ from .vectorstore import get_vectorstore
 
 
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".markdown", ".rst", ".py"}
+
+
+StatusCallback = Callable[[str], None]
+
+
+def _notify(callback: Optional[StatusCallback], message: str) -> None:
+    """Send *message* to the provided status *callback*, if any."""
+    if callback is None:
+        return
+    callback(message)
 
 
 def load_document(path: Path) -> Document:
@@ -43,22 +53,33 @@ def chunk_documents(documents: List[Document]) -> List[Document]:
     return splitter.split_documents(documents)
 
 
-def ingest_path(path: Path) -> int:
+def ingest_path(path: Path, status_callback: Optional[StatusCallback] = None) -> int:
     """Ingest documents from *path* into the vector store."""
+    _notify(status_callback, f"Scanning {path} for supported documents...")
     docs = list(iter_documents(path))
     if not docs:
+        _notify(status_callback, "No documents matched the supported extensions.")
         return 0
 
+    _notify(status_callback, f"Loaded {len(docs)} documents. Splitting into chunks...")
     chunks = chunk_documents(docs)
+    _notify(status_callback, f"Created {len(chunks)} chunks. Updating vector store...")
     vectorstore = get_vectorstore()
+    _notify(status_callback, "Adding chunks to the vector store (this can take a while)...")
     vectorstore.add_documents(chunks)
+    _notify(status_callback, "Persisting vector store to disk...")
     vectorstore.persist()
+    _notify(status_callback, "Ingestion complete.")
     return len(chunks)
 
 
-def ingest_documents(path: str | None = None) -> int:
+def ingest_documents(
+    path: str | None = None, *, status_callback: Optional[StatusCallback] = None
+) -> int:
     """Public ingestion entry point."""
     target = Path(path) if path else config.DOCUMENTS_DIR
     if not target.exists():
+        _notify(status_callback, f"Aborting ingestion. No documents found at {target}.")
         raise FileNotFoundError(f"No documents found at {target}")
-    return ingest_path(target)
+    _notify(status_callback, f"Starting ingestion from {target}...")
+    return ingest_path(target, status_callback=status_callback)
