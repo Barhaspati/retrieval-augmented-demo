@@ -90,15 +90,24 @@ def ingest_path(
         progress_callback(0, total_chunks)
 
     batch_size = max(1, config.INGEST_BATCH_SIZE)
+    total_batches = max(1, (total_chunks + batch_size - 1) // batch_size)
     embedding_fn = get_embeddings()
     processed = 0
-    for batch in _batched(chunks, batch_size):
+    for batch_index, batch in enumerate(_batched(chunks, batch_size), start=1):
+        _notify(
+            status_callback,
+            f"Embedding batch {batch_index}/{total_batches} (size {len(batch)})...",
+        )
         texts = [doc.page_content for doc in batch]
         metadatas = [doc.metadata for doc in batch]
         try:
             embeddings = embedding_fn.embed_documents(texts)
         except Exception as exc:  # pragma: no cover - surface embedding failures
             raise RuntimeError(f"Failed to embed batch: {exc}") from exc
+        _notify(
+            status_callback,
+            f"Writing batch {batch_index}/{total_batches} to the vector store...",
+        )
         ids = [str(uuid4()) for _ in batch]
         try:
             collection.add(

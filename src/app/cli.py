@@ -57,6 +57,7 @@ def ingest(path: Optional[str]) -> None:
 @click.argument("question", type=str)
 def query(question: str) -> None:
     """Query the knowledge base with QUESTION."""
+    click.echo(click.style("Querying the knowledge base...", fg="cyan"))
     try:
         result = retrieve_and_answer(question)
     except Exception as exc:  # pragma: no cover - CLI robustness
