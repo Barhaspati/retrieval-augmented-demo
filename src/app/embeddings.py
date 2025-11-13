@@ -1,7 +1,6 @@
 """Embedding utilities."""
 from __future__ import annotations
 
-import logging
 from functools import lru_cache
 from typing import Final
 
@@ -9,14 +8,23 @@ from langchain_community.embeddings import (
     FastEmbedEmbeddings,
     HuggingFaceEmbeddings,
     HuggingFaceHubEmbeddings,
+    OllamaEmbeddings,
 )
 from langchain_core.embeddings import Embeddings
 
 from . import config
 
-logger = logging.getLogger(__name__)
+_SUPPORTED_BACKENDS: Final = {
+    "auto",
+    "ollama",
+    "fastembed",
+    "huggingface",
+    "huggingface-hub",
+}
 
-_SUPPORTED_BACKENDS: Final = {"auto", "fastembed", "huggingface", "huggingface-hub"}
+
+class OllamaUnavailable(RuntimeError):
+    """Raised when the Ollama backend cannot be reached."""
 
 
 class FastEmbedUnavailable(RuntimeError):
@@ -25,6 +33,25 @@ class FastEmbedUnavailable(RuntimeError):
 
 class HuggingFaceUnavailable(RuntimeError):
     """Raised when the local HuggingFace backend cannot be loaded."""
+
+
+def _ollama() -> OllamaEmbeddings:
+    try:
+        return OllamaEmbeddings(
+            model=config.EMBEDDING_MODEL,
+            base_url=config.OLLAMA_BASE_URL,
+        )
+    except (ConnectionError, TimeoutError, OSError) as exc:  # pragma: no cover - defensive
+        raise OllamaUnavailable(
+            "Ollama embeddings require a running Ollama server. "
+            "Start Ollama (e.g. `ollama serve`) and ensure the model is pulled, "
+            "or switch APP_EMBEDDING_BACKEND to another supported backend."
+        ) from exc
+    except Exception as exc:  # pragma: no cover - defensive
+        raise OllamaUnavailable(
+            "Failed to initialize Ollama embeddings. Confirm the model name is valid "
+            "and the Ollama service is reachable."
+        ) from exc
 
 
 def _fastembed() -> FastEmbedEmbeddings:
@@ -79,23 +106,9 @@ def get_embeddings() -> Embeddings:
     """Return a cached embedding function."""
     backend = config.EMBEDDING_BACKEND
     if backend == "auto":
-        try:
-            return _fastembed()
-        except FastEmbedUnavailable as exc:
-            logger.warning(
-                "FastEmbed backend unavailable (%s); attempting HuggingFace fallback.",
-                exc,
-            )
-        try:
-            return _huggingface()
-        except HuggingFaceUnavailable as exc:
-            if config.HUGGINGFACEHUB_API_TOKEN:
-                logger.warning(
-                    "Local HuggingFace backend unavailable (%s); falling back to Hugging Face Hub.",
-                    exc,
-                )
-                return _huggingface_hub()
-            raise
+        backend = "ollama"
+    if backend == "ollama":
+        return _ollama()
     if backend == "fastembed":
         return _fastembed()
     if backend == "huggingface":
