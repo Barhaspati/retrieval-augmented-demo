@@ -74,7 +74,14 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         f"Context:\n{context}\n\n"
         "Respond strictly with JSON."
     )
-    answer_json = ask_json(model, ANSWER_SYSTEM_PROMPT, answer_prompt)
+    try:
+        answer_json = ask_json(model, ANSWER_SYSTEM_PROMPT, answer_prompt)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        answer_json = {
+            "answer": "unknown",
+            "confidence": 0.0,
+            "missing_info": [f"LLM error: {exc}"],
+        }
 
     completeness_prompt = (
         "Question: "
@@ -83,7 +90,15 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         f"Context snippets:\n{context}\n\n"
         "Respond strictly with JSON."
     )
-    completeness_json = ask_json(model, COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
+    try:
+        completeness_json = ask_json(model, COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        completeness_json = {
+            "completeness": "low",
+            "confidence": 0.0,
+            "gaps": [f"LLM error: {exc}"],
+            "enrichment_sources": [],
+        }
 
     sources = [doc.metadata.get("source", "unknown") for doc in documents]
 

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional
+from uuid import uuid4
 
 from langchain.docstore.document import Document
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 
 from . import config
+from .embeddings import get_embeddings
 from .vectorstore import get_vectorstore
 
 
@@ -78,6 +80,9 @@ def ingest_path(
     chunks = chunk_documents(docs)
     _notify(status_callback, f"Created {len(chunks)} chunks. Updating vector store...")
     vectorstore = get_vectorstore()
+    if not hasattr(vectorstore, "_collection"):
+        raise RuntimeError("Vector store does not expose a raw collection API; upgrade langchain-community.")
+    collection = vectorstore._collection
     total_chunks = len(chunks)
     _notify(status_callback, "Adding chunks to the vector store (this can take a while)...")
 
@@ -85,12 +90,29 @@ def ingest_path(
         progress_callback(0, total_chunks)
 
     batch_size = max(1, config.INGEST_BATCH_SIZE)
+    embedding_fn = get_embeddings()
     processed = 0
     for batch in _batched(chunks, batch_size):
-        vectorstore.add_documents(batch)
-        processed += len(batch)
-        if progress_callback is not None:
-            progress_callback(processed, total_chunks)
+        texts = [doc.page_content for doc in batch]
+        metadatas = [doc.metadata for doc in batch]
+        try:
+            embeddings = embedding_fn.embed_documents(texts)
+        except Exception as exc:  # pragma: no cover - surface embedding failures
+            raise RuntimeError(f"Failed to embed batch: {exc}") from exc
+        ids = [str(uuid4()) for _ in batch]
+        try:
+            collection.add(
+                ids=ids,
+                documents=texts,
+                metadatas=metadatas,
+                embeddings=embeddings,
+            )
+        except Exception as exc:  # pragma: no cover - defensive persistence
+            raise RuntimeError(f"Failed to write batch to vector store: {exc}") from exc
+        for _ in batch:
+            processed += 1
+            if progress_callback is not None:
+                progress_callback(processed, total_chunks)
 
     _notify(status_callback, "Persisting vector store to disk...")
     vectorstore.persist()

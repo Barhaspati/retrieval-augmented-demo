@@ -19,7 +19,12 @@ def get_chat_model(model_name: str | None = None) -> BaseChatModel:
     if backend == "openai":
         return ChatOpenAI(model=model_id, temperature=0)
     if backend == "ollama":
-        return ChatOllama(model=model_id, temperature=0, base_url=config.OLLAMA_BASE_URL)
+        return ChatOllama(
+            model=model_id,
+            temperature=0,
+            base_url=config.OLLAMA_BASE_URL,
+            format="json",
+        )
     raise ValueError(f"Unsupported LLM backend: {backend}")
 
 
@@ -29,5 +34,13 @@ def ask_json(model: BaseChatModel, system_prompt: str, user_prompt: str) -> Dict
     content = response.content.strip()
     try:
         return json.loads(content)
-    except json.JSONDecodeError as exc:  # pragma: no cover - defensive
-        raise ValueError(f"Model returned invalid JSON: {content}") from exc
+    except json.JSONDecodeError:
+        start = content.find("{")
+        end = content.rfind("}")
+        if start != -1 and end != -1 and start < end:
+            candidate = content[start : end + 1]
+            try:
+                return json.loads(candidate)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Model returned invalid JSON: {content}") from exc
+        raise ValueError(f"Model returned invalid JSON: {content}")
