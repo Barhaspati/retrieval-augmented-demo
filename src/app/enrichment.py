@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 
 import requests
 
@@ -72,29 +72,73 @@ def _candidate_queries(question: str, suggestions: Iterable[str]) -> List[str]:
     return candidates
 
 
+def _search_wikipedia_titles(query: str, timeout: float, limit: int = 5) -> List[str]:
+    """Return possible article titles for a Wikipedia search query."""
+
+    params = {
+        "action": "query",
+        "list": "search",
+        "format": "json",
+        "srlimit": str(limit),
+        "srsearch": query,
+    }
+    response = requests.get(
+        "https://en.wikipedia.org/w/api.php",
+        params=params,
+        timeout=timeout,
+        headers=_REQUEST_HEADERS,
+    )
+    response.raise_for_status()
+    data = response.json()
+    search_results = data.get("query", {}).get("search", [])
+    titles: List[str] = []
+    for entry in search_results:
+        title = entry.get("title") if isinstance(entry, dict) else None
+        if title:
+            titles.append(title)
+    return titles
+
+
 def _fetch_wikipedia_summary(query: str, timeout: float) -> Optional[Dict[str, str]]:
     base_url = "https://en.wikipedia.org/api/rest_v1/page/summary/"
-    for candidate in (query, query.title()):
-        url = f"{base_url}{quote(candidate)}"
+    attempted: set[str] = set()
+
+    def _try_fetch(title: str) -> Optional[Dict[str, str]]:
+        key = title.lower()
+        if key in attempted:
+            return None
+        attempted.add(key)
+
+        url = f"{base_url}{quote(title)}"
         response = requests.get(url, timeout=timeout, headers=_REQUEST_HEADERS)
         if response.status_code == 404:
-            continue
+            return None
         response.raise_for_status()
         data = response.json()
         extract = (data.get("extract") or "").strip()
         if not extract:
-            continue
+            return None
         content_urls = data.get("content_urls") or {}
         desktop = content_urls.get("desktop") or {}
         mobile = content_urls.get("mobile") or {}
         page_url = desktop.get("page") or mobile.get("page")
-        title = data.get("title") or candidate
+        found_title = data.get("title") or title
         return {
-            "title": title,
+            "title": found_title,
             "text": extract,
             "url": page_url or url,
             "source": "wikipedia",
         }
+
+    for candidate in (query, query.title()):
+        result = _try_fetch(candidate)
+        if result:
+            return result
+
+    for search_title in _search_wikipedia_titles(query, timeout):
+        result = _try_fetch(search_title)
+        if result:
+            return result
     return None
 
 
@@ -134,6 +178,30 @@ def _fetch_duckduckgo_summary(query: str, timeout: float) -> Optional[Dict[str, 
                     "source": "duckduckgo",
                 }
     return None
+
+
+def _extract_wikipedia_title(url: str) -> Optional[str]:
+    """Return the article title from a Wikipedia URL, if available."""
+
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if not parsed.netloc or "wikipedia.org" not in parsed.netloc:
+        return None
+    parts = [segment for segment in parsed.path.split("/") if segment]
+    if not parts:
+        return None
+    if parts[0].lower() == "wiki" and len(parts) > 1:
+        title_segment = parts[1]
+    else:
+        title_segment = parts[-1]
+    if not title_segment:
+        return None
+    title = unquote(title_segment.replace("_", " "))
+    return title.strip() or None
 
 
 def _write_enrichment_document(query: str, payload: Dict[str, str]) -> Path:
@@ -184,6 +252,12 @@ def auto_enrich(
             payload = _fetch_wikipedia_summary(candidate, request_timeout)
             if payload is None:
                 payload = _fetch_duckduckgo_summary(candidate, request_timeout)
+                if payload is not None:
+                    wiki_title = _extract_wikipedia_title(payload.get("url", ""))
+                    if wiki_title:
+                        wiki_payload = _fetch_wikipedia_summary(wiki_title, request_timeout)
+                        if wiki_payload is not None:
+                            payload = wiki_payload
         except requests.RequestException as exc:  # pragma: no cover - network variability
             last_error = str(exc)
             notify(f"Auto-enrichment fetch failed: {exc}")
