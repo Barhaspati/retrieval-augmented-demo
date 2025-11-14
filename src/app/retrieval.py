@@ -41,6 +41,34 @@ REASONING_KEYWORDS = (
 )
 
 
+ANSWER_TEXT_KEYS = (
+    "answer",
+    "response",
+    "content",
+    "text",
+    "message",
+    "value",
+    "output",
+    "result",
+    "completion",
+)
+
+ANSWER_TEXT_EXCLUDE_KEYS = {
+    "question",
+    "standalone_question",
+    "history",
+    "history_text",
+    "conversation",
+    "context",
+    "context_preview",
+    "context_text",
+    "context_stats",
+    "follow_up",
+    "rewrite",
+    "sources",
+}
+
+
 class ContextEntry(TypedDict, total=False):
     """Structured representation of a retrieved node excerpt."""
 
@@ -302,7 +330,7 @@ def _normalise_entries(entries: Sequence[ContextEntry]) -> List[ContextEntry]:
     return normalised
 
 
-def _coerce_answer_text(value: Any) -> str:
+def _coerce_answer_text(value: Any, _visited: set[int] | None = None) -> str:
     """Convert loosely structured answer payloads to plain text."""
 
     if value is None:
@@ -311,22 +339,43 @@ def _coerce_answer_text(value: Any) -> str:
         return value
     if isinstance(value, (bytes, bytearray)):
         return value.decode("utf-8", errors="ignore")
+
+    if _visited is None:
+        _visited = set()
+
+    try:
+        identity = id(value)
+    except Exception:  # pragma: no cover - defensive fallback
+        identity = None
+    if identity is not None:
+        if identity in _visited:
+            return ""
+        _visited.add(identity)
+
     if isinstance(value, dict):
-        for key in ("answer", "content", "text", "message", "value"):
+        for key in ANSWER_TEXT_KEYS:
             if key in value:
-                text = _coerce_answer_text(value.get(key))
-                if text:
+                text = _coerce_answer_text(value.get(key), _visited)
+                if text.strip():
                     return text
-        combined = " ".join(
-            filter(None, (_coerce_answer_text(item).strip()
-                   for item in value.values()))
-        )
-        return combined.strip()
+
+        pieces: List[str] = []
+        for key, item in value.items():
+            if key in ANSWER_TEXT_EXCLUDE_KEYS:
+                continue
+            text = _coerce_answer_text(item, _visited).strip()
+            if text:
+                pieces.append(text)
+        return " ".join(pieces).strip()
+
     if isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray)):
-        combined = " ".join(
-            filter(None, (_coerce_answer_text(item).strip() for item in value))
-        )
-        return combined.strip()
+        pieces = []
+        for item in value:
+            text = _coerce_answer_text(item, _visited).strip()
+            if text:
+                pieces.append(text)
+        return " ".join(pieces).strip()
+
     return str(value)
 
 

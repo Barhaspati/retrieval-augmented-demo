@@ -474,7 +474,17 @@
             .join(" ");
         }
         if (typeof value === "object") {
-          const preferredKeys = ["answer", "content", "text", "message", "value", "response", "output"];
+          const preferredKeys = [
+            "answer",
+            "response",
+            "content",
+            "text",
+            "message",
+            "value",
+            "output",
+            "result",
+            "completion",
+          ];
           for (const key of preferredKeys) {
             if (key in value) {
               const candidate = coerceAnswerText(value[key]).trim();
@@ -483,8 +493,23 @@
               }
             }
           }
-          return Object.values(value)
-            .map((item) => coerceAnswerText(item).trim())
+          const ignoredKeys = new Set([
+            "question",
+            "standalone_question",
+            "history",
+            "history_text",
+            "conversation",
+            "context",
+            "context_preview",
+            "context_text",
+            "context_stats",
+            "follow_up",
+            "rewrite",
+            "sources",
+          ]);
+          return Object.entries(value)
+            .filter(([key]) => !ignoredKeys.has(key))
+            .map(([, item]) => coerceAnswerText(item).trim())
             .filter(Boolean)
             .join(" ");
         }
