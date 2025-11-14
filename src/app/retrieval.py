@@ -32,6 +32,9 @@ from .vectorstore import load_index
 MAX_CONTEXT_ENTRIES = 6
 MAX_HISTORY_MESSAGES = 8
 
+WINDOWS_PATH_RE = re.compile(r"([A-Za-z]:\\\\[^\s\"']+)")
+POSIX_PATH_RE = re.compile(r"((?:/|~)[^\s\"']+)")
+
 
 class ContextEntry(TypedDict, total=False):
     """Structured representation of a retrieved node excerpt."""
@@ -119,6 +122,60 @@ def _context_statistics(nodes: List[NodeWithScore]) -> Dict[str, Any]:
         "max_score": float(max(scores)) if scores else 0.0,
         "total_chars": total_chars,
     }
+
+
+def _normalise_filesystem_path(raw_path: str) -> str:
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return ""
+    cleaned = cleaned.strip('"')
+    cleaned = cleaned.strip("'")
+    if not cleaned:
+        return ""
+    cleaned = cleaned.replace("\\\\", "\\")
+    return cleaned
+
+
+def _infer_os_from_path(path: str) -> str | None:
+    if not path:
+        return None
+    if re.match(r"^[A-Za-z]:\\", path):
+        return "Windows"
+    if path.startswith("~"):
+        return "Unix-like"
+    if path.startswith("/"):
+        return "Unix-like"
+    return None
+
+
+def _extract_location_hints(entries: Sequence[ContextEntry]) -> Tuple[List[Dict[str, str]], List[str]]:
+    hints: List[Dict[str, str]] = []
+    summary_lines: List[str] = []
+    seen_paths: set[str] = set()
+
+    for entry in entries:
+        excerpt = str(entry.get("excerpt", ""))
+        if not excerpt:
+            continue
+        matches = WINDOWS_PATH_RE.findall(excerpt) + POSIX_PATH_RE.findall(excerpt)
+        if not matches:
+            continue
+        source = str(entry.get("source", "unknown")) or "unknown"
+        for match in matches:
+            normalised = _normalise_filesystem_path(match)
+            if not normalised or normalised in seen_paths:
+                continue
+            seen_paths.add(normalised)
+            os_hint = _infer_os_from_path(normalised)
+            hint: Dict[str, str] = {"path": normalised, "source": source}
+            if os_hint:
+                hint["inferred_os"] = os_hint
+                summary_lines.append(f"{normalised} (source: {source}, inferred OS: {os_hint})")
+            else:
+                summary_lines.append(f"{normalised} (source: {source})")
+            hints.append(hint)
+
+    return hints, summary_lines
 
 
 def _retrieve_nodes(question: str) -> List[NodeWithScore]:
@@ -454,6 +511,20 @@ def retrieve_and_answer(
         context_entries,
         requested_challenges,
     )
+
+    location_hints, location_lines = _extract_location_hints(context_entries)
+    if location_hints:
+        knowledge_payload = dict(knowledge_payload or {})
+        knowledge_payload["locations"] = location_hints
+        summary = "Potential file locations:\n" + "\n".join(f"- {line}" for line in location_lines)
+        context_entries.append(
+            ContextEntry(
+                rank=0,
+                score=1.0,
+                source="knowledge:locations",
+                excerpt=summary,
+            )
+        )
 
     graph_payload: Dict[str, Any] = {}
     if kg_summary:
