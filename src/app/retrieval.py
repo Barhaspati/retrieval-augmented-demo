@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple, TypedDict
@@ -284,6 +285,77 @@ def _normalise_entries(entries: Sequence[ContextEntry]) -> List[ContextEntry]:
     return normalised
 
 
+def _coerce_answer_text(value: Any) -> str:
+    """Convert loosely structured answer payloads to plain text."""
+
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="ignore")
+    if isinstance(value, dict):
+        for key in ("answer", "content", "text", "message", "value"):
+            if key in value:
+                text = _coerce_answer_text(value.get(key))
+                if text:
+                    return text
+        combined = " ".join(
+            filter(None, (_coerce_answer_text(item).strip()
+                   for item in value.values()))
+        )
+        return combined.strip()
+    if isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray)):
+        combined = " ".join(
+            filter(None, (_coerce_answer_text(item).strip() for item in value))
+        )
+        return combined.strip()
+    return str(value)
+
+
+def _normalise_answer_payload(raw: Any) -> Dict[str, Any]:
+    """Ensure the answer payload exposes the expected keys for downstream use."""
+
+    if not isinstance(raw, dict):
+        text = _coerce_answer_text(raw).strip()
+        return {
+            "answer": text or "unknown",
+            "confidence": 0.0,
+            "missing_info": []
+        }
+
+    normalised: Dict[str, Any] = dict(raw)
+
+    answer_text = _coerce_answer_text(
+        normalised.get("answer", normalised)
+    ).strip()
+    if not answer_text:
+        answer_text = "unknown"
+    normalised["answer"] = answer_text
+
+    confidence_raw = normalised.get("confidence")
+    try:
+        confidence = float(confidence_raw)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    if not math.isfinite(confidence):
+        confidence = 0.0
+    confidence = max(0.0, min(1.0, confidence))
+    normalised["confidence"] = confidence
+
+    missing_raw = normalised.get("missing_info")
+    if isinstance(missing_raw, list):
+        missing = [str(item).strip()
+                   for item in missing_raw if str(item).strip()]
+    elif missing_raw is None:
+        missing = []
+    else:
+        missing = [str(missing_raw).strip()]
+    normalised["missing_info"] = missing
+
+    return normalised
+
+
 def _should_generate_follow_up(answer_json: Dict[str, Any], completeness_json: Dict[str, Any]) -> bool:
     answer_text = str(answer_json.get("answer", "")).strip().lower()
     if not answer_text or answer_text in {"unknown", "n/a", "none"}:
@@ -546,6 +618,8 @@ def retrieve_and_answer(
             "confidence": 0.0,
             "missing_info": [f"LLM error: {exc}"],
         }
+
+    answer_json = _normalise_answer_payload(answer_json)
 
     _emit(
         callback,

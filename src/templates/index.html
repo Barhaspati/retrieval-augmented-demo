@@ -464,16 +464,35 @@
         if (standalone && standalone.toLowerCase() !== originalQuestion.toLowerCase()) {
           sections.push(`Interpreting your question as: ${standalone}`);
         }
-        const answerText = data.answer?.answer;
-        if (answerText) {
-          sections.push(String(answerText));
+
+        const answerPayload = data.answer;
+        let answerText = "";
+        if (typeof answerPayload === "string") {
+          answerText = answerPayload.trim();
+        } else if (answerPayload && typeof answerPayload === "object") {
+          const candidates = ["answer", "content", "text", "message", "value"];
+          for (const key of candidates) {
+            const candidate = answerPayload[key];
+            if (typeof candidate === "string" && candidate.trim()) {
+              answerText = candidate.trim();
+              break;
+            }
+          }
         }
-        const missingInfo = Array.isArray(data.answer?.missing_info)
-          ? data.answer.missing_info.filter((item) => item)
-          : [];
+        if (answerText) {
+          sections.push(answerText);
+        }
+
+        let missingInfo = [];
+        if (Array.isArray(answerPayload?.missing_info)) {
+          missingInfo = answerPayload.missing_info.filter((item) => String(item).trim()).map((item) => String(item).trim());
+        } else if (answerPayload?.missing_info) {
+          missingInfo = [String(answerPayload.missing_info).trim()];
+        }
         if (missingInfo.length) {
           sections.push(`Still missing:\n• ${missingInfo.join("\n• ")}`);
         }
+
         const completenessLevel = data.completeness?.completeness;
         if (completenessLevel) {
           const confidenceValue = data.completeness?.confidence;
@@ -486,12 +505,14 @@
           }
           sections.push(`Completeness: ${completenessLevel}${confidenceText}`);
         }
+
         const enrichment = Array.isArray(data.completeness?.enrichment_sources)
           ? data.completeness.enrichment_sources.filter((item) => item)
           : [];
         if (enrichment.length) {
           sections.push(`Suggested enrichment:\n• ${enrichment.join("\n• ")}`);
         }
+
         if (!sections.length) {
           sections.push("I wasn't able to produce an answer from the current knowledge base.");
         }
