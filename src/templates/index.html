@@ -457,12 +457,52 @@
         sendButton.disabled = disabled;
       }
 
+      function stripCodeFences(text) {
+        if (!text) return "";
+        const trimmed = String(text).trim();
+        if (!trimmed.startsWith("```")) {
+          return trimmed;
+        }
+        const lines = trimmed.split(/\r?\n/);
+        if (lines.length && lines[0].startsWith("```")) {
+          lines.shift();
+        }
+        if (lines.length && lines[lines.length - 1].startsWith("```")) {
+          lines.pop();
+        }
+        return lines.join("\n").trim();
+      }
+
+      function safeJsonParse(text) {
+        if (typeof text !== "string") {
+          return null;
+        }
+        const cleaned = stripCodeFences(text);
+        if (!cleaned) {
+          return null;
+        }
+        try {
+          return JSON.parse(cleaned);
+        } catch (error) {
+          try {
+            const start = cleaned.indexOf("{");
+            const end = cleaned.lastIndexOf("}");
+            if (start !== -1 && end !== -1 && end > start) {
+              return JSON.parse(cleaned.slice(start, end + 1));
+            }
+          } catch (nestedError) {
+            return null;
+          }
+          return null;
+        }
+      }
+
       function coerceAnswerText(value) {
         if (value === null || value === undefined) {
           return "";
         }
         if (typeof value === "string") {
-          return value;
+          return stripCodeFences(value);
         }
         if (typeof value === "number" || typeof value === "boolean") {
           return String(value);
@@ -506,6 +546,8 @@
             "follow_up",
             "rewrite",
             "sources",
+            "research_plan",
+            "research_mode",
           ]);
           return Object.entries(value)
             .filter(([key]) => !ignoredKeys.has(key))
@@ -516,6 +558,29 @@
         return "";
       }
 
+      function extractAnswerText(answerPayload) {
+        if (answerPayload === null || answerPayload === undefined) {
+          return "";
+        }
+        if (typeof answerPayload === "string") {
+          const parsed = safeJsonParse(answerPayload);
+          if (parsed && typeof parsed === "object") {
+            return extractAnswerText(parsed);
+          }
+          return stripCodeFences(answerPayload);
+        }
+        if (typeof answerPayload === "object") {
+          if (typeof answerPayload.answer === "string" && answerPayload.answer.trim()) {
+            return stripCodeFences(answerPayload.answer);
+          }
+          if (typeof answerPayload.response === "string" && answerPayload.response.trim()) {
+            return stripCodeFences(answerPayload.response);
+          }
+          return coerceAnswerText(answerPayload);
+        }
+        return coerceAnswerText(answerPayload);
+      }
+
       function formatAssistantMessage(data) {
         const sections = [];
         const originalQuestion = (data.question || "").trim();
@@ -524,53 +589,14 @@
           sections.push(`Interpreting your question as: ${standalone}`);
         }
 
-        const researchPlan =
-          data.research_plan && typeof data.research_plan === "object"
-            ? data.research_plan
-            : null;
-        if (researchPlan) {
-          const planSections = [];
-          const mappings = [
-            ["objectives", "Objectives"],
-            ["memory_highlights", "Memory highlights"],
-            ["evidence", "Evidence"],
-            ["insights", "Insights"],
-            ["gaps", "Gaps"],
-            ["next_steps", "Next steps"],
-          ];
-          mappings.forEach(([key, label]) => {
-            const values = Array.isArray(researchPlan[key]) ? researchPlan[key] : [];
-            if (!values.length) {
-              return;
-            }
-            const bulletList = values.map((item) => `  • ${item}`).join("\n");
-            planSections.push(`${label}:\n${bulletList}`);
-          });
-          if (planSections.length) {
-            sections.push(`Research planner notes:\n${planSections.join("\n")}`);
-          }
-        } else if (data.research_mode) {
-          sections.push(
-            "Research mode enabled: synthesizing findings from the knowledge base and recent conversation."
-          );
-        }
-
-        const answerPayload = data.answer;
-        const answerText = coerceAnswerText(answerPayload).trim();
+        const answerText = extractAnswerText(data.answer).trim();
         if (answerText) {
           sections.push(answerText);
         }
 
-        let missingInfo = [];
-        if (answerPayload && typeof answerPayload === "object") {
-          if (Array.isArray(answerPayload.missing_info)) {
-            missingInfo = answerPayload.missing_info
-              .map((item) => String(item).trim())
-              .filter(Boolean);
-          } else if (answerPayload.missing_info) {
-            missingInfo = [String(answerPayload.missing_info).trim()];
-          }
-        }
+        const missingInfo = Array.isArray(data.answer?.missing_info)
+          ? data.answer.missing_info.map((item) => String(item).trim()).filter(Boolean)
+          : [];
         if (missingInfo.length) {
           sections.push(`Still missing:\n• ${missingInfo.join("\n• ")}`);
         }

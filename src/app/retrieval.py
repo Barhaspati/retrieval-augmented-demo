@@ -427,27 +427,56 @@ def _coerce_answer_text(value: Any, _visited: set[int] | None = None) -> str:
     return str(value)
 
 
+def _strip_code_fences(text: str) -> str:
+    """Remove surrounding Markdown code fences from *text* when present."""
+
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+
+    lines = stripped.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
 def _normalise_answer_payload(raw: Any) -> Dict[str, Any]:
     """Ensure the answer payload exposes the expected keys for downstream use."""
 
-    if not isinstance(raw, dict):
-        text = _coerce_answer_text(raw).strip()
+    # Handle raw string payloads that may contain JSON fences or fragments.
+    if isinstance(raw, str):
+        cleaned = _strip_code_fences(raw)
+        if cleaned.startswith("{") and cleaned.endswith("}"):
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError:
+                pass
+            else:
+                return _normalise_answer_payload(parsed)
+        text = _strip_code_fences(_coerce_answer_text(cleaned))
         return {
             "answer": text or "unknown",
             "confidence": 0.0,
-            "missing_info": []
+            "missing_info": [],
         }
 
-    normalised: Dict[str, Any] = dict(raw)
+    if not isinstance(raw, dict):
+        text = _strip_code_fences(_coerce_answer_text(raw))
+        return {
+            "answer": text or "unknown",
+            "confidence": 0.0,
+            "missing_info": [],
+        }
 
-    answer_text = _coerce_answer_text(
-        normalised.get("answer", normalised)
-    ).strip()
+    answer_text = _strip_code_fences(
+        _coerce_answer_text(raw.get("answer")) or _coerce_answer_text(raw)
+    )
     if not answer_text:
         answer_text = "unknown"
-    normalised["answer"] = answer_text
 
-    confidence_raw = normalised.get("confidence")
+    confidence_raw = raw.get("confidence")
     try:
         confidence = float(confidence_raw)
     except (TypeError, ValueError):
@@ -455,19 +484,24 @@ def _normalise_answer_payload(raw: Any) -> Dict[str, Any]:
     if not math.isfinite(confidence):
         confidence = 0.0
     confidence = max(0.0, min(1.0, confidence))
-    normalised["confidence"] = confidence
 
-    missing_raw = normalised.get("missing_info")
+    missing_raw = raw.get("missing_info")
     if isinstance(missing_raw, list):
-        missing = [str(item).strip()
-                   for item in missing_raw if str(item).strip()]
+        missing = [
+            str(item).strip()
+            for item in missing_raw
+            if str(item).strip()
+        ]
     elif missing_raw is None:
         missing = []
     else:
         missing = [str(missing_raw).strip()]
-    normalised["missing_info"] = missing
 
-    return normalised
+    return {
+        "answer": answer_text,
+        "confidence": confidence,
+        "missing_info": missing,
+    }
 
 
 def _should_generate_follow_up(answer_json: Dict[str, Any], completeness_json: Dict[str, Any]) -> bool:

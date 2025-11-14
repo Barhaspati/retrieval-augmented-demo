@@ -148,6 +148,21 @@ def _coerce_text(value: Any) -> str:
     return str(value)
 
 
+def _strip_code_fences(text: str) -> str:
+    """Remove surrounding Markdown code fences from *text* when present."""
+
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+
+    lines = stripped.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
 def _attempt_parse_json(candidate: Any) -> Dict[str, Any] | None:
     """Return parsed JSON from *candidate* when possible."""
     if candidate is None:
@@ -157,7 +172,7 @@ def _attempt_parse_json(candidate: Any) -> Dict[str, Any] | None:
     if isinstance(candidate, list):
         # If the model returned a list, wrap it in a dict for consistency.
         return {"items": candidate}
-    text = _coerce_text(candidate).strip()
+    text = _strip_code_fences(_coerce_text(candidate))
     if not text:
         return None
     try:
