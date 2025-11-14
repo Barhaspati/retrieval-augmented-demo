@@ -81,6 +81,7 @@ Visit <http://localhost:8000> to:
 - Trigger ingestion manually for any folder
 - Chat with the knowledge base in a multi-turn thread that remembers context, rewrites follow-ups, streams pipeline status updates, and surfaces clarifying suggestions inline
 - See when auto-enrichment is triggered, including the external source that was ingested before the answer was regenerated
+- Enrichment notes are ingested incrementally, so adding external summaries avoids rebuilding the full document index
 - Rate responses with thumbs-up/down controls and optional comments to build a feedback dataset
 - Inspect the latest structured response (answer JSON, completeness judgement, follow-up plan) alongside the current document inventory
 

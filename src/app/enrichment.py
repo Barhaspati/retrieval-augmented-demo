@@ -283,7 +283,7 @@ def auto_enrich(
 
         try:
             ingested_nodes = ingest_documents(
-                None,
+                str(document_path),
                 status_callback=ingestion_status,
             )
         except Exception as exc:  # pragma: no cover - ingestion failure
@@ -297,7 +297,7 @@ def auto_enrich(
             )
 
         notify(
-            f"Rebuilt index with {ingested_nodes} nodes including enrichment document."
+            f"Updated index with {ingested_nodes} nodes including enrichment document."
         )
 
         return AutoEnrichmentResult(

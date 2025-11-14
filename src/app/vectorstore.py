@@ -32,3 +32,23 @@ def load_index() -> VectorStoreIndex:
         raise RuntimeError(
             "No stored index found. Run `python -m app.cli ingest` to build the knowledge base."
         ) from exc
+
+
+def upsert_nodes(nodes: Sequence[BaseNode]) -> VectorStoreIndex:
+    """Add *nodes* to an existing index, creating one when necessary."""
+
+    if not nodes:
+        raise ValueError("No nodes provided for upsert.")
+
+    try:
+        storage_context = StorageContext.from_defaults(
+            persist_dir=str(config.PERSIST_DIR)
+        )
+        index = load_index_from_storage(storage_context)
+    except Exception:
+        # Fall back to creating a brand new index when persistence is missing.
+        return create_index(nodes)
+
+    index.insert_nodes(list(nodes))
+    storage_context.persist(persist_dir=str(config.PERSIST_DIR))
+    return index
