@@ -40,6 +40,20 @@ Respond with JSON of the form:
 }
 Base your assessment strictly on the snippets and their coverage."""
 
+FOLLOWUP_SYSTEM_PROMPT = """You help an assistant decide whether to ask the user for clarification or more data.
+You are given a JSON payload containing the user's original question, the assistant's
+proposed answer, completeness assessment, and any structured knowledge that was
+available. Reply with JSON using this schema:
+{
+  "should_ask": boolean,
+  "questions": string[],
+  "justification": string
+}
+Only set "should_ask" to true when clarification would materially improve the
+answer or fill the listed gaps. Generate concise, specific follow-up questions
+that reference the missing information. When no follow-up is necessary return
+false with an empty question list and a short justification."""
+
 
 @lru_cache(maxsize=1)
 def get_chat_model(model_name: str | None = None) -> Ollama:

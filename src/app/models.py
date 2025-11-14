@@ -32,6 +32,10 @@ class QueryResult(BaseModel):
     context: Optional[List[Dict[str, Any]]] = None
     context_preview: Optional[str] = None
     retrieval_strategy: Optional[str] = None
+    follow_up: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional follow-up question payload when clarification is recommended.",
+    )
 
 
 class IngestResponse(BaseModel):

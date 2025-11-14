@@ -330,7 +330,13 @@
           if (!response.ok) {
             throw new Error(data.detail || "Query failed");
           }
-          const formatted = JSON.stringify(data, null, 2);
+          let formatted = JSON.stringify(data, null, 2);
+          const followUp = data.follow_up;
+          if (followUp?.should_ask && Array.isArray(followUp.questions) && followUp.questions.length) {
+            const questions = followUp.questions.map((q) => `- ${q}`).join("\n");
+            const reason = followUp.justification ? `\nReason: ${followUp.justification}` : "";
+            formatted = `Recommended follow-up questions:\n${questions}${reason}\n\n${formatted}`;
+          }
           showStatus(queryOutput, formatted);
         } catch (error) {
           console.error(error);

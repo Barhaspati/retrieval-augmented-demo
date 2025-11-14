@@ -18,7 +18,11 @@ from .knowledge import (
     build_graph_triplets,
     build_payload as build_challenge_payload,
 )
-from .llm import ANSWER_SYSTEM_PROMPT, COMPLETENESS_SYSTEM_PROMPT
+from .llm import (
+    ANSWER_SYSTEM_PROMPT,
+    COMPLETENESS_SYSTEM_PROMPT,
+    FOLLOWUP_SYSTEM_PROMPT,
+)
 from .llm import ask_json, configure_llamaindex
 from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
@@ -44,6 +48,25 @@ def _node_text(node_with_score: NodeWithScore) -> str:
     return getattr(node, "text", "") or ""
 
 
+def _is_low_value_text(text: str) -> bool:
+    lowered = text.strip().lower()
+    if not lowered:
+        return True
+    short_phrases = {
+        "no relationships found.",
+        "no relationships found",
+        "i am sorry, i cannot answer your question.",
+        "i cannot answer your question.",
+        "unknown",
+    }
+    if lowered in short_phrases:
+        return True
+    apology_tokens = ("i am sorry", "sorry,", "cannot answer", "no relevant relationships")
+    if any(token in lowered for token in apology_tokens):
+        return True
+    return False
+
+
 def _build_context(nodes: List[NodeWithScore]) -> Tuple[List[ContextEntry], str]:
     entries: List[ContextEntry] = []
     formatted_preview: List[str] = []
@@ -53,6 +76,8 @@ def _build_context(nodes: List[NodeWithScore]) -> Tuple[List[ContextEntry], str]
         raw_text = _node_text(node_with_score).strip()
         single_line = re.sub(r"\s+", " ", raw_text)
         excerpt = single_line[:600] + ("…" if len(single_line) > 600 else "")
+        if _is_low_value_text(excerpt):
+            continue
         score = float(node_with_score.score or 0.0)
         entries.append(
             ContextEntry(
@@ -197,7 +222,7 @@ def _query_knowledge_graph(
             for line in triplet_str.splitlines():
                 _record(line)
 
-    if summary and not _looks_relevant(summary, expected_numbers):
+    if summary and (not _looks_relevant(summary, expected_numbers) or _is_low_value_text(summary)):
         summary = None
 
     filtered_triplets = _filter_triplets(triplets, expected_numbers)
@@ -305,6 +330,79 @@ def _normalise_entries(entries: List[ContextEntry]) -> List[ContextEntry]:
             )
         )
     return normalised
+
+
+def _should_generate_follow_up(
+    answer_json: Dict[str, Any], completion_json: Dict[str, Any]
+) -> bool:
+    answer_text = str(answer_json.get("answer", "")).strip().lower()
+    if not answer_text or answer_text in {"unknown", "n/a", "none"}:
+        return True
+    missing_info = answer_json.get("missing_info") or []
+    if isinstance(missing_info, list) and missing_info:
+        return True
+    completeness = str(completion_json.get("completeness", "")).strip().lower()
+    if completeness in {"low"}:
+        return True
+    return False
+
+
+def _build_follow_up_payload(
+    question: str,
+    answer_json: Dict[str, Any],
+    completeness_json: Dict[str, Any],
+    knowledge_payload: Dict[str, Any] | None,
+) -> Dict[str, Any] | None:
+    payload = {
+        "question": question,
+        "answer": answer_json,
+        "completeness": completeness_json,
+        "knowledge": knowledge_payload or {},
+    }
+    prompt = (
+        "Decide whether a clarifying follow-up is needed using the payload below.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON."
+    )
+    try:
+        follow_up_json = ask_json(FOLLOWUP_SYSTEM_PROMPT, prompt)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        return {
+            "should_ask": True,
+            "questions": [
+                "Could you provide more specific details so I can improve the answer?"
+            ],
+            "justification": f"LLM error when generating follow-up: {exc}",
+        }
+
+    try:
+        should_ask = bool(follow_up_json.get("should_ask"))
+    except Exception:  # pragma: no cover - defensive
+        should_ask = True
+
+    if not should_ask:
+        return {
+            "should_ask": False,
+            "questions": [],
+            "justification": str(follow_up_json.get("justification", "")),
+        }
+
+    questions = follow_up_json.get("questions") or []
+    if not isinstance(questions, list):
+        questions = [str(questions)]
+    normalised_questions = [str(item).strip() for item in questions if str(item).strip()]
+    if not normalised_questions:
+        normalised_questions = [
+            "Could you clarify the parts of the question that are most important to you?"
+        ]
+
+    justification = str(follow_up_json.get("justification", ""))
+
+    return {
+        "should_ask": True,
+        "questions": normalised_questions,
+        "justification": justification,
+    }
 
 
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
@@ -435,6 +533,10 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
                     completeness_json["gaps"].append(note)
             completeness_json["completeness"] = "low"
 
+    follow_up: Dict[str, Any] | None = None
+    if _should_generate_follow_up(answer_json, completeness_json):
+        follow_up = _build_follow_up_payload(question, answer_json, completeness_json, knowledge_payload)
+
     strategies = ["llamaindex_vector_search"]
     if kg_nodes or kg_summary:
         strategies.append("knowledge_graph")
@@ -448,4 +550,5 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         "context": context_entries,
         "context_preview": context_preview,
         "retrieval_strategy": " + ".join(strategies),
+        "follow_up": follow_up,
     }

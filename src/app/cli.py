@@ -66,6 +66,12 @@ def query(question: str) -> None:
     click.echo(click.style("Completeness assessment:", bold=True))
     click.echo(json.dumps(result["completeness"], indent=2))
 
+    follow_up = result.get("follow_up")
+    if follow_up:
+        click.echo()
+        click.echo(click.style("Follow-up guidance:", bold=True))
+        click.echo(json.dumps(follow_up, indent=2))
+
     click.echo()
     click.echo(click.style("Context stats:", bold=True))
     click.echo(json.dumps(result["context_stats"], indent=2))

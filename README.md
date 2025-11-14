@@ -8,10 +8,11 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
 3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries and comparison hints parsed directly from `challange.md`, ensuring challenge-to-challenge answers stay grounded.
 4. **Knowledge graph reasoning** builds and persists a LlamaIndex `KnowledgeGraphIndex` alongside the vector store so the answerer can chain multi-hop facts and expose the supporting triplets to the LLM.
-5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
-6. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
-7. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
-8. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
+5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges, while noisy graph responses are filtered automatically.
+6. **Conversational follow-ups** trigger targeted clarifying questions whenever the answer is uncertain, helping users supply missing context for richer results.
+7. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
+8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying with follow-up recommendations surfaced inline.
+9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results, recommended follow-ups, and the current document inventory.
 
 ## Setup
 
@@ -54,6 +55,7 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
    - The original question
    - Retrieved sources
    - Structured JSON answer `{answer, confidence, missing_info}`
+   - Follow-up guidance when more detail from the user would improve the answer
    - Completeness assessment with gaps and enrichment suggestions
    - Context statistics (document count, similarity scores, character totals)
    - Retrieval strategy (e.g. `llamaindex_vector_search + knowledge_graph` when both retrievers contribute)

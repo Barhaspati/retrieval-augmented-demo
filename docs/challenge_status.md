@@ -10,6 +10,7 @@ This project targets **Challenge 2: AI-Powered Knowledge Base Search & Enrichmen
 | Knowledge graph reasoning | ✅ Implemented | Ingestion now builds a `KnowledgeGraphIndex`; queries feed multi-hop summaries and supporting triplets back to the LLM.|
 | Completeness detection | ✅ Implemented | The completeness judge consumes the same structured payload and inherits the heuristic gap detection.|
 | Enrichment suggestion | ✅ Implemented | `enrichment_sources` continue to recommend follow-up material when coverage is thin.|
+| Clarifying follow-ups | ✅ Implemented | The assistant now proposes targeted questions whenever answers are uncertain so the user can refine the request.|
 | Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI surfaces upload/ingest/query status and retrieved snippets.|
 | Browser-based UI | ✅ Implemented | `python -m app.server` launches the FastAPI dashboard covering upload, ingestion, querying, and document inventory.|
 | Auto-enrichment stretch goal | ⚪️ Not yet | Could be addressed by integrating a trusted web/search connector or calling internal APIs.|
