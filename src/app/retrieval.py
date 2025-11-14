@@ -578,6 +578,53 @@ def _filter_prompt_history(history: Sequence[Dict[str, str]]) -> List[Dict[str, 
     return filtered
 
 
+def _latest_user_message(history: Sequence[Dict[str, str]] | None) -> str | None:
+    if not history:
+        return None
+
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if content:
+            return content
+
+    return None
+
+
+def _looks_like_question(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+
+    if stripped.endswith("?"):
+        return True
+
+    if len(stripped) >= 20:
+        return True
+
+    lowered = stripped.lower()
+    question_starters = (
+        "who",
+        "what",
+        "where",
+        "when",
+        "why",
+        "how",
+        "can",
+        "could",
+        "would",
+        "should",
+        "is",
+        "are",
+        "do",
+        "does",
+        "did",
+        "please",
+    )
+    return any(lowered.startswith(prefix) for prefix in question_starters)
+
+
 def _contains_reasoning_keyword(text: str) -> bool:
     lowered = text.lower()
     for keyword in REASONING_KEYWORDS:
@@ -741,6 +788,8 @@ def _rewrite_question(
         "history": list(history),
     }
 
+    previous_user_question = _latest_user_message(history)
+
     prompt = (
         "Rewrite the user's latest question so it can be answered without reading the previous conversation. "
         "Preserve intent and important qualifiers. If no rewrite is needed, return the original question.\n\n"
@@ -759,6 +808,19 @@ def _rewrite_question(
     if not changed and candidate.lower() != question.lower():
         changed = True
     justification = str(rewrite_json.get("justification", "")).strip() or None
+
+    if (
+        previous_user_question
+        and candidate.lower() == previous_user_question.lower()
+        and candidate.lower() != question.lower()
+        and _looks_like_question(question)
+    ):
+        candidate = question
+        changed = False
+        justification = (
+            justification
+            or "Treated the latest user turn as a new standalone question."
+        )
 
     return candidate, changed, justification
 
