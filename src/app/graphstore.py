@@ -35,8 +35,12 @@ def create_knowledge_graph(documents: Sequence[Document]) -> KnowledgeGraphIndex
         storage_context=storage_context,
         max_triplets_per_chunk=config.KG_MAX_TRIPLETS_PER_CHUNK,
         show_progress=True,
-        index_id=config.KG_INDEX_ID,
     )
+    try:
+        index.index_struct.index_id = config.KG_INDEX_ID
+    except AttributeError:
+        # ``index_struct`` may change upstream; ignore if we cannot set it.
+        pass
     storage_context.persist(persist_dir=str(config.KG_PERSIST_DIR))
     return index
 
@@ -47,7 +51,10 @@ def load_knowledge_graph() -> KnowledgeGraphIndex:
     storage_context = _build_storage_context()
     try:
         return load_index_from_storage(storage_context, index_id=config.KG_INDEX_ID)
-    except Exception as exc:  # pragma: no cover - defensive
-        raise RuntimeError(
-            "No knowledge graph found. Run the ingestion pipeline to build it."
-        ) from exc
+    except Exception:
+        try:
+            return load_index_from_storage(storage_context)
+        except Exception as exc:  # pragma: no cover - defensive
+            raise RuntimeError(
+                "No knowledge graph found. Run the ingestion pipeline to build it."
+            ) from exc
