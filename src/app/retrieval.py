@@ -23,6 +23,23 @@ from .vectorstore import load_index
 MAX_CONTEXT_ENTRIES = 6
 MAX_HISTORY_MESSAGES = 8
 
+REASONING_KEYWORDS = (
+    "derive",
+    "derivation",
+    "deduce",
+    "calculate",
+    "calculation",
+    "compute",
+    "determine",
+    "estimate",
+    "approximate",
+    "prove",
+    "show",
+    "work out",
+    "figure out",
+    "solve",
+)
+
 
 class ContextEntry(TypedDict, total=False):
     """Structured representation of a retrieved node excerpt."""
@@ -398,6 +415,25 @@ def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[st
     return normalised
 
 
+def _detect_reasoning_intent(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> bool:
+    """Return True when the conversation signals a request for derivations/calculations."""
+
+    haystack_parts = [question]
+    if history:
+        for item in history:
+            if item.get("role") == "user":
+                haystack_parts.append(item.get("content", ""))
+    haystack = " ".join(haystack_parts).lower()
+
+    for keyword in REASONING_KEYWORDS:
+        if keyword in haystack:
+            return True
+    return False
+
+
 def _rewrite_question(
     question: str,
     history: Sequence[Dict[str, str]] | None,
@@ -515,6 +551,8 @@ def retrieve_and_answer(
         question=question,
     )
     normalised_history = _normalise_history(history)
+    derivation_requested = _detect_reasoning_intent(
+        question, normalised_history)
     standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
         question, normalised_history
     )
@@ -594,14 +632,29 @@ def retrieve_and_answer(
         "conversation": normalised_history,
         "history_text": history_text,
     }
+    if derivation_requested:
+        prompt_payload["derivation_requested"] = True
+        prompt_payload["reasoning_notes"] = (
+            "User explicitly asked for derivations/calculations. Combine context facts with cautious "
+            "domain knowledge or logical steps, explain the reasoning, and label any assumptions."
+        )
     if graph_info:
         prompt_payload["knowledge_graph"] = graph_info
+
+    reasoning_hint = ""
+    if derivation_requested:
+        reasoning_hint = (
+            "The user expects you to perform step-by-step derivations or calculations when needed. "
+            "Use the payload as grounding, incorporate well-established domain knowledge sparingly, "
+            "and clearly mark assumptions beyond the retrieved snippets.\n\n"
+        )
 
     answer_prompt = (
         "Use the JSON payload below, which contains the user's question, an optional standalone "
         "rewrite, retrieved context entries, and any knowledge-graph notes. Base your answer strictly "
         "on that information.\n\n"
         f"Payload:\n{json.dumps(prompt_payload, ensure_ascii=False, indent=2)}\n\n"
+        f"{reasoning_hint}"
         "Respond strictly with JSON using the instructed schema."
     )
     _emit(
