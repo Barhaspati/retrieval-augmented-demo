@@ -92,6 +92,31 @@ def _format_context_preview(entries: Sequence[ContextEntry]) -> str:
     return "\n\n".join(parts)
 
 
+def _format_context_text(entries: Sequence[ContextEntry]) -> str:
+    lines: List[str] = []
+    for entry in entries:
+        rank = entry.get("rank")
+        source = entry.get("source", "unknown")
+        score = float(entry.get("score", 0.0))
+        header = f"[{rank}] {source} (score={score:.3f})" if rank is not None else f"{source} (score={score:.3f})"
+        excerpt = entry.get("excerpt", "")
+        lines.append(f"{header}\n{excerpt}")
+    return "\n\n".join(lines)
+
+
+def _format_history_text(history: Sequence[Dict[str, str]]) -> str:
+    if not history:
+        return ""
+    lines: List[str] = []
+    for item in history:
+        role = item.get("role", "").strip().upper()
+        content = item.get("content", "").strip()
+        if not role or not content:
+            continue
+        lines.append(f"{role}: {content}")
+    return "\n\n".join(lines)
+
+
 def _context_statistics(nodes: Sequence[NodeWithScore]) -> Dict[str, Any]:
     if not nodes:
         return {"document_count": 0, "avg_score": 0.0, "total_chars": 0}
@@ -309,6 +334,8 @@ def _build_follow_up_payload(
     context_entries: Sequence[ContextEntry],
     history: Sequence[Dict[str, str]] | None,
     standalone_question: str,
+    context_text: str | None,
+    history_text: str | None,
     graph_info: Dict[str, Any] | None,
 ) -> Dict[str, Any] | None:
     payload: Dict[str, Any] = {
@@ -319,6 +346,10 @@ def _build_follow_up_payload(
         "context": list(context_entries),
         "history": list(history or []),
     }
+    if context_text:
+        payload["context_text"] = context_text
+    if history_text:
+        payload["history_text"] = history_text
     if graph_info:
         payload["knowledge_graph"] = graph_info
 
@@ -398,6 +429,8 @@ def retrieve_and_answer(
         )
 
     context_entries = _normalise_entries(context_entries)
+    context_text = _format_context_text(context_entries)
+    history_text = _format_history_text(normalised_history)
     context_preview = _format_context_preview(context_entries)
     context_sources = [entry.get("source", "unknown") for entry in context_entries]
 
@@ -411,9 +444,11 @@ def retrieve_and_answer(
         "question": question,
         "standalone_question": search_question,
         "context": context_entries,
+        "context_text": context_text,
         "context_preview": context_preview,
         "context_stats": context_stats,
         "conversation": normalised_history,
+        "history_text": history_text,
     }
     if graph_info:
         prompt_payload["knowledge_graph"] = graph_info
@@ -434,10 +469,13 @@ def retrieve_and_answer(
             "missing_info": [f"LLM error: {exc}"],
         }
 
+    completeness_payload = dict(prompt_payload)
+    completeness_payload["proposed_answer"] = answer_json
+
     completeness_prompt = (
         "You evaluate whether the retrieved snippets are sufficient for the question shown. Use the "
         "JSON payload below.\n\n"
-        f"Payload:\n{json.dumps(prompt_payload, ensure_ascii=False, indent=2)}\n\n"
+        f"Payload:\n{json.dumps(completeness_payload, ensure_ascii=False, indent=2)}\n\n"
         "Respond strictly with JSON."
     )
     try:
@@ -459,6 +497,8 @@ def retrieve_and_answer(
             context_entries,
             normalised_history,
             search_question,
+            context_text if context_text else None,
+            history_text if history_text else None,
             graph_info if graph_info else None,
         )
 
@@ -481,6 +521,8 @@ def retrieve_and_answer(
         "context_stats": context_stats,
         "context": context_entries,
         "context_preview": context_preview,
+        "context_text": context_text or None,
+        "history_text": history_text or None,
         "retrieval_strategy": " + ".join(strategies),
         "follow_up": follow_up,
         "rewrite": rewrite_info,

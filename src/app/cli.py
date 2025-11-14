@@ -101,6 +101,12 @@ def query(question: str) -> None:
         click.echo(click.style("Context excerpts:", bold=True))
         click.echo(context_preview)
 
+    context_text = result.get("context_text")
+    if context_text:
+        click.echo()
+        click.echo(click.style("Context digest:", bold=True))
+        click.echo(context_text)
+
 
 def main() -> None:
     cli()

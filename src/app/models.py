@@ -48,6 +48,8 @@ class QueryResult(BaseModel):
     context_stats: Dict[str, Any]
     context: Optional[List[Dict[str, Any]]] = None
     context_preview: Optional[str] = None
+    context_text: Optional[str] = None
+    history_text: Optional[str] = None
     retrieval_strategy: Optional[str] = None
     rewrite: Optional[Dict[str, Any]] = Field(
         default=None,

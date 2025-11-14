@@ -6,14 +6,14 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
-3. **Context-driven prompting** keeps the LLM grounded in retrieved snippets via refined system prompts—no challenge-specific hard-coding is required to get detailed answers.
+3. **Context-driven prompting** now feeds the LLM both structured snippets and a human-readable context digest, so the model can quote explicit facts (paths, requirements, numbers) without any challenge-specific hard-coding.
 4. **Knowledge graph reasoning** builds and persists a LlamaIndex `KnowledgeGraphIndex` alongside the vector store so the answerer can chain multi-hop facts and expose the supporting triplets to the LLM.
 5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations and highlight missing context automatically.
 6. **Conversational follow-ups** trigger targeted clarifying questions whenever the answer is uncertain, helping users supply missing context for richer results.
 7. **Conversation-aware rewriting** normalises elliptical follow-up questions into standalone prompts so retrieval stays grounded even during multi-turn chats.
 8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser chat UI for uploads, ingestion, and interactive querying with follow-up recommendations surfaced inline.
 9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces chat responses, upload/ingest/query status, recommended follow-ups, and the current document inventory.
-10. **Configurable generation behaviour** exposes Ollama temperature controls, letting you tune response creativity without touching the pipeline code.
+10. **Configurable generation behaviour** exposes Ollama temperature controls (default `0.6`), letting you tune response creativity without touching the pipeline code.
 
 ## Setup
 
@@ -61,6 +61,7 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
    - Context statistics (document count, similarity scores, character totals)
    - Retrieval strategy (e.g. `llamaindex_vector_search + knowledge_graph` when both retrievers contribute)
    - Context excerpts summarising each retrieved node
+   - A context digest that mirrors what the LLM sees when producing the answer
 
 ### FastAPI web console
 

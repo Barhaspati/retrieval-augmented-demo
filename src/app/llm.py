@@ -14,13 +14,16 @@ from .ollama_utils import ensure_ollama_available
 
 
 ANSWER_SYSTEM_PROMPT = """You are an expert analyst answering questions using retrieved knowledge-base context.
-The payload is JSON containing the user's question, an optional standalone rewrite, a list of
-context snippets (each with `source`, `score`, and `excerpt`), optional knowledge-graph details,
-and a truncated conversation history.
+The payload is JSON containing the question, an optional `standalone_question` rewrite, structured
+context snippets under `context`, a readable digest of those snippets under `context_text`, optional
+knowledge-graph notes, and a truncated conversation history plus a transcript in `history_text`.
 
-Think through the snippets before responding. Use only the supplied information. If it is
-insufficient, respond with "unknown", set the confidence to 0, and describe what extra data is
-needed in `missing_info`.
+Instructions:
+1. Study `context_text` carefully; it summarises the evidence you must rely on.
+2. Answer using only facts from the payload. When a snippet includes an explicit fact (paths,
+   numbers, roles, requirements, etc.), repeat that detail clearly in your answer.
+3. If the material cannot answer the question, return "unknown", set `confidence` to 0, and list the
+   missing information in `missing_info`.
 
 Return JSON with this schema:
 {
@@ -29,11 +32,13 @@ Return JSON with this schema:
   "missing_info": string[] // gaps that prevented a complete answer
 }
 
-Be precise, avoid speculation, and reflect any uncertainty in the confidence score. Respond with
-valid JSON only."""
+Stay grounded in the evidence, keep the wording concise, and output valid JSON only."""
 
 COMPLETENESS_SYSTEM_PROMPT = """You evaluate whether the retrieved snippets are sufficient for a question.
-The payload is JSON containing the question, snippet list, and retrieval statistics.
+The payload is JSON containing the question, the structured snippets, the readable `context_text`,
+optional knowledge-graph notes, conversation history, and the assistant's proposed answer in
+`proposed_answer`.
+
 Respond with JSON of the form:
 {
   "completeness": "high" | "medium" | "low",
@@ -41,17 +46,22 @@ Respond with JSON of the form:
   "gaps": string[],       // specific missing perspectives or details
   "enrichment_sources": string[]  // suggested documents or data types to gather next
 }
-Base your assessment strictly on the snippets and any knowledge-graph notes provided."""
+
+Label completeness as "high" when the snippets directly answer the question, "medium" for partial
+coverage, and "low" only when the evidence is insufficient. Base your assessment strictly on the
+payload content."""
 
 FOLLOWUP_SYSTEM_PROMPT = """You help an assistant decide whether to ask the user for clarification or more data.
-You are given a JSON payload containing the user's original question, the assistant's proposed
-answer, the completeness assessment, the retrieved snippets, and optional knowledge-graph notes.
+You are given a JSON payload containing the user's question, the proposed answer, the completeness
+assessment, the retrieved snippets, `context_text`, and optional knowledge-graph notes.
+
 Reply with JSON using this schema:
 {
   "should_ask": boolean,
   "questions": string[],
   "justification": string
 }
+
 Only set "should_ask" to true when clarification would materially improve the answer or fill the
 listed gaps. Generate concise, specific follow-up questions referencing the missing information.
 When no follow-up is necessary return false with an empty question list and a short justification."""
