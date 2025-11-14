@@ -15,9 +15,9 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 9. **Status-rich UX**: CLI commands stream stage-by-stage progress, and the web console now displays real-time retrieval/LLM status updates alongside chat responses, follow-ups, and document inventory.
 10. **Configurable generation behaviour** exposes Ollama temperature controls (default `0.6`), letting you tune response creativity without touching the pipeline code.
 11. **Noise filtering for knowledge-graph outputs** drops empty graph summaries (e.g. "No.") before they reach the LLM, keeping answers anchored on actual document snippets.
-12. **Automatic enrichment retries** watch for low-completeness answers, fetch trusted summaries from the public web using a dedicated user-agent, persist them under `documents/auto_enrichment/`, and immediately re-run retrieval with the expanded knowledge base.
+12. **Automatic enrichment retries** watch for low-completeness answers, fetch trusted summaries from the public web using a dedicated user-agent, and feed the snippet straight back into a regenerated answer (no extra ingestion step required).
 13. **Built-in feedback loop** captures thumbs-up/down ratings (with optional notes) from the web console and records them under `data/feedback/events.jsonl` for downstream analysis.
-14. **Feedback-informed retrieval** analyses stored ratings in real time, expanding context depth and enabling research mode automatically for questions that previously drew negative feedback.
+14. **Feedback-informed retrieval** analyses stored ratings in real time, scaling its influence with a configurable bias so poorly rated topics automatically expand their retrieval depth or enable research mode.
 
 ## Setup
 

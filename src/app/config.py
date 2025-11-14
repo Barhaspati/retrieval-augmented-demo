@@ -28,6 +28,11 @@ OLLAMA_CONNECT_TIMEOUT = float(os.getenv("APP_OLLAMA_CONNECT_TIMEOUT", "5"))
 OLLAMA_REQUEST_TIMEOUT = float(os.getenv("APP_OLLAMA_REQUEST_TIMEOUT", "60"))
 KG_INDEX_ID = os.getenv("APP_KG_INDEX_ID", "knowledge-graph")
 KG_MAX_TRIPLETS_PER_CHUNK = int(os.getenv("APP_KG_MAX_TRIPLETS_PER_CHUNK", "20"))
+try:
+    FEEDBACK_INFLUENCE = float(os.getenv("APP_FEEDBACK_INFLUENCE", "0.5"))
+except ValueError:
+    FEEDBACK_INFLUENCE = 0.5
+FEEDBACK_INFLUENCE = max(0.0, min(1.0, FEEDBACK_INFLUENCE))
 
 
 for directory in (

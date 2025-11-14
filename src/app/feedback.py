@@ -7,6 +7,7 @@ import re
 from datetime import datetime, timezone
 from difflib import get_close_matches
 from functools import lru_cache
+from math import ceil
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 from uuid import uuid4
@@ -91,9 +92,11 @@ def feedback_hint_for_question(question: str) -> Optional[Dict[str, Any]]:
 
     key = _normalise_question(question)
     entry = summary.get(key)
+    matched_key: Optional[str] = None
     if entry is None:
         matches = get_close_matches(key, summary.keys(), n=1, cutoff=0.7)
         if matches:
+            matched_key = matches[0]
             entry = summary.get(matches[0])
     if not entry:
         return None
@@ -104,35 +107,59 @@ def feedback_hint_for_question(question: str) -> Optional[Dict[str, Any]]:
     if total == 0:
         return None
 
+    strength = config.FEEDBACK_INFLUENCE
+    strength = max(0.0, min(1.0, strength))
+
     strategy = "balanced"
     adjustments: Dict[str, Any] = {}
     reason = "Collected feedback is mixed so no automatic adjustments were applied."
 
+    base_top_k = 4
+    matched_example: Optional[str] = None
+    examples = entry.get("examples", []) or []
+    if examples:
+        matched_example = examples[0]
+
     if negatives > positives:
         strategy = "boost_retrieval"
-        adjustments = {"vector_top_k": 6, "force_research_mode": True}
+        if strength > 0:
+            delta = max(1, ceil(4 * strength))
+            adjustments["vector_top_k"] = base_top_k + delta
+            adjustments["research_mode_bias"] = strength
         reason = (
             "Past answers for similar questions received more negative than positive feedback, "
-            "so the pipeline will expand retrieval depth and enable research mode."
+            "so the pipeline will expand retrieval depth and (probabilistically) enable research mode "
+            "based on the configured feedback influence."
         )
     elif positives > 0 and negatives == 0:
         strategy = "reinforce_success"
-        adjustments = {"vector_top_k": 4}
+        if strength > 0:
+            delta = max(0, ceil(2 * strength))
+            if delta:
+                adjustments["vector_top_k"] = base_top_k + delta
         reason = (
             "Previous answers for similar questions received positive feedback. Maintaining the "
             "current retrieval strategy."
         )
 
+    stats = {
+        "positive": positives,
+        "negative": negatives,
+        "total": total,
+        "examples": list(entry.get("examples", [])),
+        "last_rating": entry.get("last_rating"),
+        "last_timestamp": entry.get("last_timestamp"),
+    }
+    if matched_key:
+        stats["matched_key"] = matched_key
+    if matched_example:
+        stats.setdefault("matched_example", matched_example)
+
     hint = {
         "strategy": strategy,
         "reason": reason,
-        "stats": {
-            "positive": positives,
-            "negative": negatives,
-            "examples": list(entry.get("examples", [])),
-            "last_rating": entry.get("last_rating"),
-            "last_timestamp": entry.get("last_timestamp"),
-        },
+        "influence": strength,
+        "stats": stats,
     }
     if adjustments:
         hint["adjustments"] = adjustments

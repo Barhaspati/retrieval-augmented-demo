@@ -1,6 +1,8 @@
 """Retrieval and answer synthesis pipeline using LlamaIndex."""
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import math
 import re
@@ -602,6 +604,72 @@ def _tokenise(text: str) -> set[str]:
     return {token for token in tokens if len(token) > 2}
 
 
+def _question_answer_overlap(question: str, answer: str) -> float:
+    question_tokens = _tokenise(question)
+    answer_tokens = _tokenise(answer)
+    if not question_tokens or not answer_tokens:
+        return 0.0
+    return len(question_tokens & answer_tokens) / float(len(question_tokens))
+
+
+def _normalise_bias(value: Any) -> float:
+    try:
+        bias = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(bias):
+        return 0.0
+    return max(0.0, min(1.0, bias))
+
+
+def _bias_applies(question: str, bias: float) -> bool:
+    if bias <= 0.0:
+        return False
+    if bias >= 1.0:
+        return True
+    digest = hashlib.sha256(question.encode("utf-8")).digest()
+    value = int.from_bytes(digest[:8], "big") / float(1 << 64)
+    return value < bias
+
+
+def _adjust_completeness_for_echo(
+    question: str,
+    answer_text: str,
+    completeness_json: Dict[str, Any],
+) -> Tuple[Dict[str, Any], bool]:
+    """Downgrade completeness when the answer merely restates the question."""
+
+    cleaned_answer = answer_text.strip()
+    if not cleaned_answer:
+        return completeness_json, False
+
+    overlap = _question_answer_overlap(question, cleaned_answer)
+    if overlap < 0.65 or not _looks_like_question(cleaned_answer):
+        return completeness_json, False
+
+    updated = dict(completeness_json or {})
+    updated["completeness"] = "low"
+    gaps = list(updated.get("gaps") or [])
+    note = "The answer repeated the question without adding new information."
+    if note not in gaps:
+        gaps.append(note)
+    updated["gaps"] = gaps
+
+    suggestions_raw = updated.get("enrichment_sources")
+    if isinstance(suggestions_raw, list):
+        suggestions = list(suggestions_raw)
+    elif suggestions_raw:
+        suggestions = [str(suggestions_raw)]
+    else:
+        suggestions = []
+    enrichment_note = "Authoritative references covering the topic in more depth"
+    if enrichment_note not in suggestions:
+        suggestions.append(enrichment_note)
+    updated["enrichment_sources"] = suggestions
+
+    return updated, True
+
+
 def _looks_like_question(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
@@ -960,19 +1028,33 @@ def retrieve_and_answer(
     )
     search_question = standalone_question or question
 
-    feedback_hint = feedback_hint_for_question(search_question)
+    feedback_hint_raw = feedback_hint_for_question(search_question)
+    feedback_hint = copy.deepcopy(feedback_hint_raw) if feedback_hint_raw else None
     vector_top_k = 4
+    applied_adjustments: List[str] = []
     if feedback_hint:
         adjustments = feedback_hint.get("adjustments") or {}
         candidate_top_k = adjustments.get("vector_top_k")
         try:
-            candidate_top_k = int(candidate_top_k)
+            candidate_top_k_int = int(candidate_top_k)
         except (TypeError, ValueError):
-            candidate_top_k = None
-        if candidate_top_k and candidate_top_k > 0:
-            vector_top_k = max(vector_top_k, candidate_top_k)
+            candidate_top_k_int = None
+        if candidate_top_k_int and candidate_top_k_int > vector_top_k:
+            vector_top_k = candidate_top_k_int
+            applied_adjustments.append(f"vector_top_k={vector_top_k}")
+
+        bias = _normalise_bias(adjustments.get("research_mode_bias"))
         if adjustments.get("force_research_mode"):
+            if not research_mode:
+                applied_adjustments.append("research_mode=forced")
             research_mode = True
+        elif bias > 0.0 and _bias_applies(search_question, bias):
+            if not research_mode:
+                applied_adjustments.append(f"research_mode_bias={bias:.2f}")
+            research_mode = True
+
+        if applied_adjustments:
+            feedback_hint.setdefault("applied", applied_adjustments)
         _emit(
             callback,
             type="feedback",
@@ -1180,6 +1262,11 @@ def retrieve_and_answer(
             "enrichment_sources": [],
         }
 
+    completeness_json, downgraded = _adjust_completeness_for_echo(
+        search_question,
+        str(answer_json.get("answer", "")),
+        completeness_json,
+    )
     _emit(
         callback,
         type="completeness",
@@ -1187,6 +1274,13 @@ def retrieve_and_answer(
         message=f"Completeness check finished. {completeness_json}",
         completeness=completeness_json,
     )
+    if downgraded:
+        _emit(
+            callback,
+            type="status",
+            stage="completeness",
+            message="Completeness downgraded because the answer restated the question.",
+        )
 
     follow_up: Dict[str, Any] | None = None
     if _should_generate_follow_up(answer_json, completeness_json):
