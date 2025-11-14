@@ -291,3 +291,45 @@ def build_comparison_snippet(numbers: Iterable[int] | None = None) -> str | None
         if summary not in lines:
             lines.append(summary)
     return " | ".join(lines)
+
+
+def build_graph_triplets(numbers: Iterable[int] | None = None) -> List[str]:
+    """Return deterministic relationship strings for the requested challenges."""
+
+    triplets: List[str] = []
+    for info in get_challenge_infos(numbers):
+        subject = f"Challenge {info.number}"
+        triplets.append(f"{subject} | title | {info.title}")
+        for section, values in sorted(info.sections.items()):
+            if not values:
+                continue
+            relation = section.replace("_", " ")
+            for value in values:
+                cleaned = value.strip()
+                if cleaned:
+                    triplets.append(f"{subject} | {relation} | {cleaned}")
+    return triplets
+
+
+def build_graph_summary(numbers: Iterable[int] | None = None) -> str | None:
+    """Return a concise knowledge summary for the requested challenges."""
+
+    infos = get_challenge_infos(numbers)
+    if not infos:
+        return None
+
+    lines: List[str] = []
+    for info in infos:
+        highlight = _primary_focus(info)
+        lines.append(f"Challenge {info.number}: {highlight}")
+        requirements = info.sections.get("core_requirements")
+        if requirements:
+            joined = _join_items(requirements, 5)
+            lines.append(f"Core requirements: {joined}")
+        expectations = info.sections.get("expectations")
+        if expectations:
+            lines.append(f"Expectations: {_join_items(expectations, 3)}")
+        stretch = info.sections.get("stretch_goals")
+        if stretch:
+            lines.append(f"Stretch goals: {_join_items(stretch, 3)}")
+    return " | ".join(lines)

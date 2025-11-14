@@ -14,6 +14,8 @@ from .knowledge import (
     build_comparison_payload,
     build_comparison_snippet,
     build_context_snippets,
+    build_graph_summary,
+    build_graph_triplets,
     build_payload as build_challenge_payload,
 )
 from .llm import ANSWER_SYSTEM_PROMPT, COMPLETENESS_SYSTEM_PROMPT
@@ -113,7 +115,31 @@ def _dedupe_nodes(nodes: Sequence[NodeWithScore]) -> List[NodeWithScore]:
     return unique
 
 
-def _query_knowledge_graph(question: str) -> Tuple[List[NodeWithScore], str | None, List[str]]:
+def _looks_relevant(text: str, expected_numbers: Sequence[int]) -> bool:
+    lowered = text.lower()
+    if "challenge" in lowered or "knowledge" in lowered:
+        return True
+    for number in expected_numbers:
+        if f"challenge {number}" in lowered:
+            return True
+    tokens = re.findall(r"\w+", lowered)
+    return len(tokens) >= 6
+
+
+def _filter_triplets(triplets: List[str], expected_numbers: Sequence[int]) -> List[str]:
+    if not triplets:
+        return []
+    filtered: List[str] = []
+    for triplet in triplets:
+        if _looks_relevant(triplet, expected_numbers):
+            filtered.append(triplet)
+    return filtered
+
+
+def _query_knowledge_graph(
+    question: str,
+    expected_numbers: Sequence[int],
+) -> Tuple[List[NodeWithScore], str | None, List[str]]:
     try:
         configure_llamaindex()
         kg_index = load_knowledge_graph()
@@ -171,11 +197,16 @@ def _query_knowledge_graph(question: str) -> Tuple[List[NodeWithScore], str | No
             for line in triplet_str.splitlines():
                 _record(line)
 
-    return nodes, summary, triplets
+    if summary and not _looks_relevant(summary, expected_numbers):
+        summary = None
+
+    filtered_triplets = _filter_triplets(triplets, expected_numbers)
+
+    return nodes, summary, filtered_triplets
 
 
 def _extract_challenge_numbers(question: str) -> List[int]:
-    pattern = re.compile(r"challenge\s*(\d+)", re.IGNORECASE)
+    pattern = re.compile(r"chall[ae]nge\s*(\d+)", re.IGNORECASE)
     matches = {int(match) for match in pattern.findall(question) if match.isdigit()}
     return sorted(matches)
 
@@ -184,7 +215,8 @@ def _requested_challenges(question: str) -> List[int]:
     extracted = _extract_challenge_numbers(question)
     if extracted:
         return extracted
-    if "challenge" in question.lower():
+    lowered = question.lower()
+    if "challenge" in lowered or "challange" in lowered:
         return available_challenge_numbers()
     return []
 
@@ -277,14 +309,16 @@ def _normalise_entries(entries: List[ContextEntry]) -> List[ContextEntry]:
 
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
     """Run the retrieval pipeline and return structured outputs."""
+    requested_challenges = _requested_challenges(question)
+
     vector_nodes = _retrieve_nodes(question)
-    kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(question)
+    kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(
+        question, requested_challenges
+    )
     combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
 
     context_entries, _ = _build_context(combined_nodes)
     context_stats = _context_statistics(combined_nodes)
-
-    requested_challenges = _requested_challenges(question)
 
     context_entries = _prioritise_expected_topics(context_entries, requested_challenges)
     context_entries = list(context_entries[:MAX_CONTEXT_ENTRIES])
@@ -312,6 +346,14 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         graph_payload["summary"] = kg_summary
     if kg_triplets:
         graph_payload["triplets"] = kg_triplets
+
+    if not graph_payload:
+        fallback_summary = build_graph_summary(requested_challenges)
+        fallback_triplets = build_graph_triplets(requested_challenges)
+        if fallback_summary:
+            graph_payload["summary"] = fallback_summary
+        if fallback_triplets:
+            graph_payload["triplets"] = fallback_triplets
 
     if graph_payload:
         knowledge_payload = dict(knowledge_payload or {})
