@@ -464,22 +464,41 @@ def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[st
     return normalised
 
 
+def _contains_reasoning_keyword(text: str) -> bool:
+    lowered = text.lower()
+    for keyword in REASONING_KEYWORDS:
+        if keyword in lowered:
+            return True
+    return False
+
+
 def _detect_reasoning_intent(
     question: str,
     history: Sequence[Dict[str, str]] | None,
 ) -> bool:
-    """Return True when the conversation signals a request for derivations/calculations."""
+    """Return True when the latest turn clearly asks for derivations/calculations."""
 
-    haystack_parts = [question]
-    if history:
-        for item in history:
-            if item.get("role") == "user":
-                haystack_parts.append(item.get("content", ""))
-    haystack = " ".join(haystack_parts).lower()
+    if _contains_reasoning_keyword(question):
+        return True
 
-    for keyword in REASONING_KEYWORDS:
-        if keyword in haystack:
+    if not history:
+        return False
+
+    recent_user_messages: List[str] = []
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        recent_user_messages.append(content)
+        if len(recent_user_messages) >= 2:
+            break
+
+    for message in recent_user_messages:
+        if _contains_reasoning_keyword(message):
             return True
+
     return False
 
 
