@@ -595,6 +595,13 @@ def _latest_user_message(history: Sequence[Dict[str, str]] | None) -> str | None
     return None
 
 
+def _tokenise(text: str) -> set[str]:
+    """Return a set of normalised word tokens used for overlap checks."""
+
+    tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return {token for token in tokens if len(token) > 2}
+
+
 def _looks_like_question(text: str) -> bool:
     stripped = text.strip()
     if not stripped:
@@ -806,11 +813,39 @@ def _rewrite_question(
         return question, False, None
 
     candidate = str(rewrite_json.get(
-        "rewritten_question", "")).strip() or question
+        "rewritten_question", "")).strip()
+    if not candidate:
+        candidate = question
     changed = bool(rewrite_json.get("changed", False))
     if not changed and candidate.lower() != question.lower():
         changed = True
     justification = str(rewrite_json.get("justification", "")).strip() or None
+
+    question_tokens = _tokenise(question)
+    candidate_tokens = _tokenise(candidate)
+    previous_tokens = _tokenise(previous_user_question) if previous_user_question else set()
+
+    overlap_ratio = 1.0
+    if question_tokens:
+        overlap_ratio = (
+            len(question_tokens & candidate_tokens) / float(len(question_tokens))
+            if candidate_tokens
+            else 0.0
+        )
+
+    if (
+        question_tokens
+        and overlap_ratio < 0.5
+        and candidate_tokens
+        and (not question_tokens & candidate_tokens)
+        and candidate_tokens.issubset(previous_tokens)
+    ):
+        candidate = question
+        changed = False
+        justification = (
+            justification
+            or "Fell back to the user's latest wording because the rewrite ignored new details."
+        )
 
     if (
         previous_user_question
@@ -945,11 +980,17 @@ def retrieve_and_answer(
             feedback_hint=feedback_hint,
         )
 
+    rewrite_message = (
+        "Rewrote question for standalone retrieval"
+        if rewrite_changed
+        else "Standalone question unchanged"
+    )
     _emit(
         callback,
         type="rewrite",
         stage="rewrite",
-        message=f"Determined standalone question., {standalone_question}",
+        message=f"{rewrite_message}: {search_question}",
+        original_question=question,
         standalone_question=search_question,
         changed=rewrite_changed,
         justification=rewrite_reason,
