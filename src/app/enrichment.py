@@ -15,6 +15,9 @@ from . import config
 from .ingest import ingest_documents
 
 
+_REQUEST_HEADERS = {"User-Agent": config.AUTO_ENRICH_USER_AGENT}
+
+
 @dataclass
 class AutoEnrichmentResult:
     """Outcome of an auto-enrichment attempt."""
@@ -73,7 +76,7 @@ def _fetch_wikipedia_summary(query: str, timeout: float) -> Optional[Dict[str, s
     base_url = "https://en.wikipedia.org/api/rest_v1/page/summary/"
     for candidate in (query, query.title()):
         url = f"{base_url}{quote(candidate)}"
-        response = requests.get(url, timeout=timeout)
+        response = requests.get(url, timeout=timeout, headers=_REQUEST_HEADERS)
         if response.status_code == 404:
             continue
         response.raise_for_status()
@@ -102,7 +105,12 @@ def _fetch_duckduckgo_summary(query: str, timeout: float) -> Optional[Dict[str, 
         "no_html": "1",
         "skip_disambig": "1",
     }
-    response = requests.get("https://api.duckduckgo.com/", params=params, timeout=timeout)
+    response = requests.get(
+        "https://api.duckduckgo.com/",
+        params=params,
+        timeout=timeout,
+        headers=_REQUEST_HEADERS,
+    )
     response.raise_for_status()
     data = response.json()
     abstract = (data.get("AbstractText") or "").strip()

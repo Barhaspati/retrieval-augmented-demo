@@ -819,6 +819,18 @@
           }
         }
 
+        const feedbackHint = data.feedback_hint;
+        if (feedbackHint && typeof feedbackHint === "object") {
+          const reason = typeof feedbackHint.reason === "string" ? feedbackHint.reason.trim() : "";
+          const stats = feedbackHint.stats || {};
+          const positive = Number(stats.positive || 0);
+          const negative = Number(stats.negative || 0);
+          const statsSummary = positive + negative > 0 ? ` (👍 ${positive}, 👎 ${negative})` : "";
+          if (reason) {
+            sections.push(`Feedback-aware strategy:${statsSummary} ${reason}`.trim());
+          }
+        }
+
         if (!sections.length) {
           sections.push("I wasn't able to produce an answer from the current knowledge base.");
         }
@@ -997,6 +1009,9 @@
                 break;
               }
               case "auto_enrich": {
+                break;
+              }
+              case "feedback": {
                 break;
               }
               case "final": {

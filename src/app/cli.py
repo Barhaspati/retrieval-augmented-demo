@@ -92,6 +92,12 @@ def query(question: str) -> None:
         click.echo(click.style("Auto-enrichment:", bold=True))
         click.echo(json.dumps(auto_info, indent=2))
 
+    feedback_hint = result.get("feedback_hint")
+    if feedback_hint:
+        click.echo()
+        click.echo(click.style("Feedback strategy:", bold=True))
+        click.echo(json.dumps(feedback_hint, indent=2))
+
     follow_up = result.get("follow_up")
     if follow_up:
         click.echo()

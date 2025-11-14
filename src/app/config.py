@@ -11,6 +11,10 @@ DOCUMENTS_DIR = Path(os.getenv("APP_DOCUMENTS_DIR", BASE_DIR / "documents"))
 AUTO_ENRICH_DIR = Path(
     os.getenv("APP_AUTO_ENRICH_DIR", DOCUMENTS_DIR / "auto_enrichment")
 )
+AUTO_ENRICH_USER_AGENT = os.getenv(
+    "APP_AUTO_ENRICH_USER_AGENT",
+    "wand-ai-challenge-bot/1.0 (+https://github.com/wandb/wand-ai-challange)",
+)
 PERSIST_DIR = Path(os.getenv("APP_PERSIST_DIR", BASE_DIR / "storage"))
 KG_PERSIST_DIR = Path(os.getenv("APP_KG_PERSIST_DIR", PERSIST_DIR / "knowledge_graph"))
 FEEDBACK_DIR = Path(os.getenv("APP_FEEDBACK_DIR", DATA_DIR / "feedback"))

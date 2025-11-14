@@ -75,6 +75,10 @@ class QueryResult(BaseModel):
         default=None,
         description="Metadata describing any automatic enrichment performed during the turn.",
     )
+    feedback_hint: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Summary of how prior user feedback influenced this answer.",
+    )
 
 
 class IngestResponse(BaseModel):

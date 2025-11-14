@@ -19,6 +19,7 @@ from .llm import (
 )
 from .llm import ask_json, configure_llamaindex
 from .enrichment import maybe_auto_enrich
+from .feedback import feedback_hint_for_question
 from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
 
@@ -262,10 +263,11 @@ def _context_statistics(nodes: Sequence[NodeWithScore]) -> Dict[str, Any]:
     }
 
 
-def _retrieve_nodes(question: str) -> List[NodeWithScore]:
+def _retrieve_nodes(question: str, *, top_k: int = 4) -> List[NodeWithScore]:
     configure_llamaindex()
     index = load_index()
-    retriever: VectorIndexRetriever = index.as_retriever(similarity_top_k=4)
+    top_k = max(1, int(top_k or 4))
+    retriever: VectorIndexRetriever = index.as_retriever(similarity_top_k=top_k)
     return list(retriever.retrieve(question))
 
 
@@ -922,6 +924,27 @@ def retrieve_and_answer(
     )
     search_question = standalone_question or question
 
+    feedback_hint = feedback_hint_for_question(search_question)
+    vector_top_k = 4
+    if feedback_hint:
+        adjustments = feedback_hint.get("adjustments") or {}
+        candidate_top_k = adjustments.get("vector_top_k")
+        try:
+            candidate_top_k = int(candidate_top_k)
+        except (TypeError, ValueError):
+            candidate_top_k = None
+        if candidate_top_k and candidate_top_k > 0:
+            vector_top_k = max(vector_top_k, candidate_top_k)
+        if adjustments.get("force_research_mode"):
+            research_mode = True
+        _emit(
+            callback,
+            type="feedback",
+            stage="strategy",
+            message=f"Applied feedback-informed strategy adjustments. {feedback_hint}",
+            feedback_hint=feedback_hint,
+        )
+
     _emit(
         callback,
         type="rewrite",
@@ -932,7 +955,7 @@ def retrieve_and_answer(
         justification=rewrite_reason,
     )
 
-    vector_nodes = _retrieve_nodes(search_question)
+    vector_nodes = _retrieve_nodes(search_question, top_k=vector_top_k)
     kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(search_question)
     combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
 
@@ -996,6 +1019,8 @@ def retrieve_and_answer(
         "conversation": prompt_history,
         "history_text": history_text,
     }
+    if feedback_hint:
+        prompt_payload["feedback_hint"] = feedback_hint
     if derivation_requested:
         prompt_payload["derivation_requested"] = True
         prompt_payload["reasoning_notes"] = (
@@ -1039,6 +1064,13 @@ def retrieve_and_answer(
             "Operate in research mode: synthesize the retrieved context like an investigator, weave in "
             "the research_plan objectives and evidence when provided, relate insights back to prior "
             "conversation turns, and highlight remaining gaps with suggested follow-ups."
+        )
+    if feedback_hint:
+        hints.append(
+            feedback_hint.get(
+                "reason",
+                "Incorporate prior user feedback to refine this answer.",
+            )
         )
 
     reasoning_hint = ""
@@ -1178,6 +1210,8 @@ def retrieve_and_answer(
         "research_mode": research_mode,
         "research_plan": research_plan,
     }
+    if feedback_hint:
+        result["feedback_hint"] = feedback_hint
 
     auto_metadata: Dict[str, Any] | None = None
     if _allow_auto_enrich:
