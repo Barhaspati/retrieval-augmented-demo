@@ -10,8 +10,15 @@ from llama_index.core.schema import Document
 from . import config
 
 
-def _build_storage_context() -> StorageContext:
-    """Return a storage context configured for the knowledge graph."""
+def _build_storage_context(*, for_persistence: bool = False) -> StorageContext:
+    """Return a storage context configured for the knowledge graph.
+
+    When *for_persistence* is ``True`` a fresh context is returned so LlamaIndex
+    can write new metadata without attempting to load existing files.
+    """
+
+    if for_persistence:
+        return StorageContext.from_defaults(graph_store=SimpleGraphStore())
 
     return StorageContext.from_defaults(
         persist_dir=str(config.KG_PERSIST_DIR),
@@ -22,7 +29,7 @@ def _build_storage_context() -> StorageContext:
 def create_knowledge_graph(documents: Sequence[Document]) -> KnowledgeGraphIndex:
     """Create and persist a ``KnowledgeGraphIndex`` from *documents*."""
 
-    storage_context = _build_storage_context()
+    storage_context = _build_storage_context(for_persistence=True)
     index = KnowledgeGraphIndex.from_documents(
         list(documents),
         storage_context=storage_context,
@@ -30,7 +37,7 @@ def create_knowledge_graph(documents: Sequence[Document]) -> KnowledgeGraphIndex
         show_progress=True,
         index_id=config.KG_INDEX_ID,
     )
-    storage_context.persist()
+    storage_context.persist(persist_dir=str(config.KG_PERSIST_DIR))
     return index
 
 
