@@ -87,7 +87,8 @@ def _build_context(nodes: Sequence[NodeWithScore]) -> List[ContextEntry]:
     entries: List[ContextEntry] = []
     for idx, node_with_score in enumerate(nodes, start=1):
         metadata = node_with_score.node.metadata or {}
-        source = metadata.get("file_path") or metadata.get("source") or "unknown"
+        source = metadata.get("file_path") or metadata.get(
+            "source") or "unknown"
         raw_text = _node_text(node_with_score).strip()
         if not raw_text:
             continue
@@ -147,7 +148,8 @@ def _context_statistics(nodes: Sequence[NodeWithScore]) -> Dict[str, Any]:
     if not nodes:
         return {"document_count": 0, "avg_score": 0.0, "total_chars": 0}
     scores = [node_with_score.score or 0.0 for node_with_score in nodes]
-    total_chars = sum(len(_node_text(node_with_score)) for node_with_score in nodes)
+    total_chars = sum(len(_node_text(node_with_score))
+                      for node_with_score in nodes)
     return {
         "document_count": len(nodes),
         "avg_score": float(statistics.mean(scores)) if scores else 0.0,
@@ -289,7 +291,8 @@ def _should_generate_follow_up(answer_json: Dict[str, Any], completeness_json: D
     missing_info = answer_json.get("missing_info") or []
     if isinstance(missing_info, list) and missing_info:
         return True
-    completeness = str(completeness_json.get("completeness", "")).strip().lower()
+    completeness = str(completeness_json.get(
+        "completeness", "")).strip().lower()
     return completeness == "low"
 
 
@@ -347,7 +350,8 @@ def _rewrite_question(
     except Exception:
         return question, False, None
 
-    candidate = str(rewrite_json.get("rewritten_question", "")).strip() or question
+    candidate = str(rewrite_json.get(
+        "rewritten_question", "")).strip() or question
     changed = bool(rewrite_json.get("changed", False))
     if not changed and candidate.lower() != question.lower():
         changed = True
@@ -410,7 +414,8 @@ def _build_follow_up_payload(
     questions = follow_up_json.get("questions") or []
     if not isinstance(questions, list):
         questions = [str(questions)]
-    normalised_questions = [str(item).strip() for item in questions if str(item).strip()]
+    normalised_questions = [str(item).strip()
+                            for item in questions if str(item).strip()]
     if not normalised_questions:
         normalised_questions = [
             "Could you clarify the parts of the question that are most important to you?",
@@ -447,7 +452,7 @@ def retrieve_and_answer(
         callback,
         type="rewrite",
         stage="rewrite",
-        message="Determined standalone question.",
+        message=f"Determined standalone question., {standalone_question}",
         standalone_question=search_question,
         changed=rewrite_changed,
         justification=rewrite_reason,
@@ -479,7 +484,8 @@ def retrieve_and_answer(
     context_text = _format_context_text(context_entries)
     history_text = _format_history_text(normalised_history)
     context_preview = _format_context_preview(context_entries)
-    context_sources = [entry.get("source", "unknown") for entry in context_entries]
+    context_sources = [entry.get("source", "unknown")
+                       for entry in context_entries]
 
     _emit(
         callback,
@@ -502,7 +508,7 @@ def retrieve_and_answer(
             callback,
             type="knowledge_graph",
             stage="retrieval",
-            message="Merged knowledge-graph insights.",
+            message=f"Merged knowledge-graph insights. {graph_info}",
             knowledge_graph=graph_info,
         )
 
@@ -545,7 +551,7 @@ def retrieve_and_answer(
         callback,
         type="answer",
         stage="answer",
-        message="Answer model completed.",
+        message=f"Answer model completed. {answer_json}",
         answer=answer_json,
     )
 
@@ -565,7 +571,8 @@ def retrieve_and_answer(
         message="Assessing completeness…",
     )
     try:
-        completeness_json = ask_json(COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
+        completeness_json = ask_json(
+            COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
     except Exception as exc:
         completeness_json = {
             "completeness": "low",
@@ -578,7 +585,7 @@ def retrieve_and_answer(
         callback,
         type="completeness",
         stage="completeness",
-        message="Completeness check finished.",
+        message=f"Completeness check finished. {completeness_json}",
         completeness=completeness_json,
     )
 
@@ -601,7 +608,7 @@ def retrieve_and_answer(
             callback,
             type="follow_up",
             stage="follow_up",
-            message="Clarifying follow-up suggested.",
+            message=f"Clarifying follow-up suggested. {follow_up}",
             follow_up=follow_up,
         )
     else:

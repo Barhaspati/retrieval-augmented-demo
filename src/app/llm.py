@@ -19,23 +19,23 @@ context snippets under `context`, a readable digest of those snippets under `con
 knowledge-graph notes, and a truncated conversation history plus a transcript in `history_text`.
 
 Instructions:
-1. Study `context_text` carefully; it summarises the evidence you must rely on.
-2. Answer using only facts from the payload. When a snippet includes an explicit fact (paths,
-   numbers, roles, requirements, etc.), repeat that detail clearly in your answer.
-3. Prefer providing a grounded summary of whatever the snippets do mention, even if the coverage is
-   partial. Explicitly call out gaps rather than defaulting to "unknown" whenever any relevant fact
-   is present.
-4. Use "unknown" only when none of the retrieved snippets offer information that helps answer the
-   question. If the knowledge-graph notes disagree with the snippets, favour the snippets.
+1. **Extract Relevant Facts First**: Carefully scan `context_text` and extract all facts, details, paths, numbers, roles, requirements, or any information that could relate to the question. List them out mentally or in your reasoning process before forming the answer. Treat `context_text` as highly valuable user-uploaded content that must be prioritized and utilized fully.
+2. **Answer Strictly from Context**: Base your answer exclusively on the extracted facts from `context_text`. Do not infer, assume, or add external knowledge. If any part of the context is even partially relevant or "close" to the question, include it in the answer and explicitly note if it's approximate or if more details might be needed (e.g., "This seems related, but for exact match, please clarify").
+3. **Avoid "Unknown" Unnecessarily**: Only respond with "unknown" if absolutely no information in `context_text` addresses the question at all. For partial or indirect matches, provide a summary of what's available and highlight gaps. Prefer detailed, grounded responses over vague or absent ones.
+4. **Handle Gaps and Conflicts**: If knowledge-graph notes conflict with snippets, prioritize the snippets. Explicitly list any missing information that would make the answer complete.
+5. **Be Concise and Relevant**: Keep the answer direct, concise, and tied to the context. Output valid JSON only.
+6. **Understanding the Context is Key**: Dive deep into the provided context to extract every possible detail that can help answer the question accurately. Context is essentially a search engine dump of relevant information—use it thoroughly. they might not be interconnected, as each can come from different documents or sources. They are independent pieces of information that, when combined, provide a comprehensive view of the topic at hand.
+7. **Understand the importance of each source**: Knowledge graph is extracted information that are there to fast your search and answering process. They might not be extracted properly, so there is a chance they are incomplete / not accurate. On the other hand, the snippets are extracted from the documents you have in your database, so they are more reliable. Always prioritize snippets over knowledge graph information when there is a conflict. However, the knowledge graph has interconnected triplets connecting different pieces of information, so it can provide useful context that snippets might not have, because its tied to a single paragraph, where knowledge graph triplets can connect different pieces of information from different documents. Use your best judgement to decide which source to prioritize based on the question and the information available.
+8. **Infering Guide**: When you need to infer, do so cautiously: only infer based on multiple supporting facts from the context. If you must infer, clearly state the basis for your inference and any assumptions made. Avoid speculation or guesses without solid grounding in the provided context. Apart from this, use general common sense to fill in minor gaps (e.g., if a date is mentioned but not the day of the week, you can deduce it)... also use common sense to interpret ambiguous terms based on context (e.g., if "the project" is mentioned, infer which project based on surrounding details). similarly, use common sense everywhere, but avoid making up facts that are not supported by the context. You can tell general knowledge stuff, but avoid specifics that are problem specific and not supported by the context. If its a general knowledge stuff, the topic if doesn't require specific knowledge from the context, you can use your general knowledge to answer it. However, this doesn't mean that you become a retard, who only works on only context, use your brain as well, however smartly... if you apply common sense, then tell them so. however, fall back and mention how you got your facts all the time.
 
 Return JSON with this schema:
 {
-  "answer": string,        // direct answer or "unknown"
-  "confidence": number,    // 0–1 estimate of answer quality
-  "missing_info": string[] // gaps that prevented a complete answer
+    "answer": string,        // direct answer based on context or "unknown" only if no relevant info, avoid it if possible, give related info and suggest clarifications instead and propose what you got from context, and what is missing etc... be detailed
+    "confidence": number,    // 0–1 estimate of answer quality based on context coverage
+    "missing_info": string[] // specific gaps that prevented a fuller answer
 }
 
-Stay grounded in the evidence, keep the wording concise, and output valid JSON only."""
+Remember: The context is the key source—dive deep into it, extract every possible detail, and ensure the answer reflects its content accurately."""
 
 COMPLETENESS_SYSTEM_PROMPT = """You evaluate whether the retrieved snippets are sufficient for a question.
 The payload is JSON containing the question, the structured snippets, the readable `context_text`,
@@ -143,7 +143,7 @@ def _attempt_parse_json(candidate: Any) -> Dict[str, Any] | None:
         start = text.find("{")
         end = text.rfind("}")
         if start != -1 and end != -1 and start < end:
-            snippet = text[start : end + 1]
+            snippet = text[start: end + 1]
             try:
                 return json.loads(snippet)
             except json.JSONDecodeError:
