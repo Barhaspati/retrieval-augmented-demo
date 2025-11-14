@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
-from typing import Any, Dict, Iterable, List, Tuple, TypedDict
+from typing import Any, Dict, Iterable, List, Sequence, Tuple, TypedDict
 
 from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.core.schema import NodeWithScore
@@ -18,7 +18,11 @@ from .knowledge import (
 )
 from .llm import ANSWER_SYSTEM_PROMPT, COMPLETENESS_SYSTEM_PROMPT
 from .llm import ask_json, configure_llamaindex
+from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
+
+
+MAX_CONTEXT_ENTRIES = 6
 
 
 class ContextEntry(TypedDict, total=False):
@@ -93,6 +97,81 @@ def _retrieve_nodes(question: str) -> List[NodeWithScore]:
     index = load_index()
     retriever: VectorIndexRetriever = index.as_retriever(similarity_top_k=4)
     return list(retriever.retrieve(question))
+
+
+def _dedupe_nodes(nodes: Sequence[NodeWithScore]) -> List[NodeWithScore]:
+    seen: set[str] = set()
+    unique: List[NodeWithScore] = []
+    for node_with_score in nodes:
+        node = node_with_score.node
+        node_id = getattr(node, "node_id", None) or getattr(node, "id_", None)
+        if isinstance(node_id, str):
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+        unique.append(node_with_score)
+    return unique
+
+
+def _query_knowledge_graph(question: str) -> Tuple[List[NodeWithScore], str | None, List[str]]:
+    try:
+        configure_llamaindex()
+        kg_index = load_knowledge_graph()
+    except RuntimeError:
+        return [], None, []
+
+    query_engine = kg_index.as_query_engine(
+        include_text=True,
+        similarity_top_k=6,
+        response_mode="tree_summarize",
+    )
+    response = query_engine.query(question)
+    if response is None:
+        return [], None, []
+
+    nodes = list(getattr(response, "source_nodes", []) or [])
+
+    summary: str | None = None
+    raw_summary = getattr(response, "response", None)
+    if raw_summary:
+        summary = str(raw_summary).strip() or None
+
+    triplets: List[str] = []
+    seen_triplets: set[str] = set()
+
+    def _record(candidate: str) -> None:
+        normalised = re.sub(r"\s+", " ", candidate).strip()
+        if normalised and normalised not in seen_triplets:
+            seen_triplets.add(normalised)
+            triplets.append(normalised)
+
+    for node_with_score in nodes:
+        metadata = getattr(node_with_score.node, "metadata", {}) or {}
+        raw_triplets = metadata.get("triplets") or metadata.get("relationships")
+        if isinstance(raw_triplets, list):
+            for item in raw_triplets:
+                if isinstance(item, str):
+                    _record(item)
+                elif isinstance(item, dict):
+                    parts = [
+                        str(item.get(key))
+                        for key in ("subject", "relation", "object", "head", "tail")
+                        if item.get(key)
+                    ]
+                    if parts:
+                        _record(" | ".join(parts))
+                else:
+                    _record(str(item))
+        elif isinstance(raw_triplets, str):
+            for line in raw_triplets.splitlines():
+                _record(line)
+
+        triplet_str = metadata.get("triplet_str")
+        if isinstance(triplet_str, str):
+            for line in triplet_str.splitlines():
+                _record(line)
+
+    return nodes, summary, triplets
 
 
 def _extract_challenge_numbers(question: str) -> List[int]:
@@ -198,18 +277,46 @@ def _normalise_entries(entries: List[ContextEntry]) -> List[ContextEntry]:
 
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
     """Run the retrieval pipeline and return structured outputs."""
-    nodes = _retrieve_nodes(question)
-    context_entries, context_preview = _build_context(nodes)
-    context_stats = _context_statistics(nodes)
+    vector_nodes = _retrieve_nodes(question)
+    kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(question)
+    combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
+
+    context_entries, _ = _build_context(combined_nodes)
+    context_stats = _context_statistics(combined_nodes)
 
     requested_challenges = _requested_challenges(question)
 
     context_entries = _prioritise_expected_topics(context_entries, requested_challenges)
-    context_entries = context_entries[:4]
+    context_entries = list(context_entries[:MAX_CONTEXT_ENTRIES])
+
+    if kg_summary:
+        summary_excerpt = re.sub(r"\s+", " ", kg_summary).strip()
+        if len(summary_excerpt) > 600:
+            summary_excerpt = summary_excerpt[:600] + "…"
+        context_entries.append(
+            ContextEntry(
+                rank=0,
+                score=1.0,
+                source="knowledge_graph:summary",
+                excerpt=summary_excerpt,
+            )
+        )
+
     context_entries, knowledge_payload = _append_challenge_context(
         context_entries,
         requested_challenges,
     )
+
+    graph_payload: Dict[str, Any] = {}
+    if kg_summary:
+        graph_payload["summary"] = kg_summary
+    if kg_triplets:
+        graph_payload["triplets"] = kg_triplets
+
+    if graph_payload:
+        knowledge_payload = dict(knowledge_payload or {})
+        knowledge_payload["graph"] = graph_payload
+
     context_entries = _normalise_entries(context_entries)
     context_preview = _format_context_preview(context_entries)
 
@@ -286,6 +393,10 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
                     completeness_json["gaps"].append(note)
             completeness_json["completeness"] = "low"
 
+    strategies = ["llamaindex_vector_search"]
+    if kg_nodes or kg_summary:
+        strategies.append("knowledge_graph")
+
     return {
         "question": question,
         "answer": answer_json,
@@ -294,5 +405,5 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         "context_stats": context_stats,
         "context": context_entries,
         "context_preview": context_preview,
-        "retrieval_strategy": "llamaindex_vector_search",
+        "retrieval_strategy": " + ".join(strategies),
     }

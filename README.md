@@ -7,10 +7,11 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
 3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries and comparison hints parsed directly from `challange.md`, ensuring challenge-to-challenge answers stay grounded.
-4. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
-5. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
-6. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
-7. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
+4. **Knowledge graph reasoning** builds and persists a LlamaIndex `KnowledgeGraphIndex` alongside the vector store so the answerer can chain multi-hop facts and expose the supporting triplets to the LLM.
+5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
+6. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
+7. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
+8. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
 
 ## Setup
 
@@ -55,7 +56,7 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
    - Structured JSON answer `{answer, confidence, missing_info}`
    - Completeness assessment with gaps and enrichment suggestions
    - Context statistics (document count, similarity scores, character totals)
-   - Retrieval strategy (`llamaindex_vector_search`)
+   - Retrieval strategy (e.g. `llamaindex_vector_search + knowledge_graph` when both retrievers contribute)
    - Context excerpts summarising each retrieved node
 
 ### FastAPI web console
@@ -93,4 +94,4 @@ requirements.txt
 README.md
 ```
 
-Vector store data persists under `storage/` by default; remove that folder to reset the knowledge base.
+Vector store data persists under `storage/` while the knowledge graph lives under `storage/knowledge_graph/`; remove those folders to reset the knowledge base.
