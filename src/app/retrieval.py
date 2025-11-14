@@ -50,6 +50,9 @@ def _is_low_value_text(text: str) -> bool:
         "i am sorry, i cannot answer your question.",
         "i cannot answer your question.",
         "unknown",
+        "no.",
+        "no",
+        "none",
     }
     if lowered in short_phrases:
         return True

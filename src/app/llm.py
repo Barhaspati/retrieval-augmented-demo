@@ -22,8 +22,11 @@ Instructions:
 1. Study `context_text` carefully; it summarises the evidence you must rely on.
 2. Answer using only facts from the payload. When a snippet includes an explicit fact (paths,
    numbers, roles, requirements, etc.), repeat that detail clearly in your answer.
-3. If the material cannot answer the question, return "unknown", set `confidence` to 0, and list the
-   missing information in `missing_info`.
+3. Prefer providing a grounded summary of whatever the snippets do mention, even if the coverage is
+   partial. Explicitly call out gaps rather than defaulting to "unknown" whenever any relevant fact
+   is present.
+4. Use "unknown" only when none of the retrieved snippets offer information that helps answer the
+   question. If the knowledge-graph notes disagree with the snippets, favour the snippets.
 
 Return JSON with this schema:
 {
