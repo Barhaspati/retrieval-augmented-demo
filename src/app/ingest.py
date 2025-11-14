@@ -8,6 +8,7 @@ from llama_index.core import SimpleDirectoryReader
 from llama_index.core.node_parser import SimpleNodeParser
 
 from . import config
+from .graphstore import create_knowledge_graph
 from .llm import configure_llamaindex
 from .vectorstore import create_index
 
@@ -62,6 +63,9 @@ def ingest_path(
 
     _notify(status_callback, f"Creating index with {len(nodes)} nodes using LlamaIndex...")
     create_index(nodes)
+
+    _notify(status_callback, "Building knowledge graph from documents...")
+    create_knowledge_graph(documents)
     _notify(status_callback, "Ingestion complete.")
     return len(nodes)
 

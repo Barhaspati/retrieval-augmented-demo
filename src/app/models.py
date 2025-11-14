@@ -1,0 +1,96 @@
+"""Pydantic models shared across the application layers."""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Literal
+
+from pydantic import BaseModel, Field
+
+
+class ChatMessage(BaseModel):
+    """A single conversational message exchanged with the assistant."""
+
+    role: Literal["user", "assistant", "system"] = Field(
+        ..., description="Speaker role following the OpenAI chat message schema.",
+    )
+    content: str = Field(..., min_length=1, description="Message contents in plain text.")
+
+
+class QueryRequest(BaseModel):
+    """Incoming payload for question answering."""
+
+    question: str = Field(..., min_length=3, description="Natural language question to ask the knowledge base.")
+    history: Optional[List[ChatMessage]] = Field(
+        default=None,
+        description="Optional list of prior conversation turns to preserve context across follow-ups.",
+    )
+
+
+class IngestRequest(BaseModel):
+    """Payload to trigger document ingestion."""
+
+    path: Optional[str] = Field(
+        default=None,
+        description="Optional filesystem path to ingest. Defaults to the configured documents directory.",
+    )
+
+
+class QueryResult(BaseModel):
+    """Structured response returned by the retrieval pipeline."""
+
+    question: str
+    standalone_question: Optional[str] = Field(
+        default=None,
+        description="Standalone question interpreted from the conversation, if different from the original input.",
+    )
+    answer: Dict[str, Any]
+    completeness: Dict[str, Any]
+    sources: List[str]
+    context_stats: Dict[str, Any]
+    context: Optional[List[Dict[str, Any]]] = None
+    context_preview: Optional[str] = None
+    context_text: Optional[str] = None
+    history_text: Optional[str] = None
+    retrieval_strategy: Optional[str] = None
+    rewrite: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Metadata about question rewriting, including whether a rewrite occurred and justification.",
+    )
+    follow_up: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional follow-up question payload when clarification is recommended.",
+    )
+
+
+class IngestResponse(BaseModel):
+    """Response returned after documents are ingested."""
+
+    nodes_ingested: int
+    documents_directory: str
+
+
+class UploadResponse(BaseModel):
+    """Information about uploaded documents and optional ingestion."""
+
+    uploaded: List[str]
+    auto_ingest: bool = False
+    nodes_ingested: Optional[int] = None
+
+
+class DocumentInfo(BaseModel):
+    """Metadata about a stored document."""
+
+    path: str
+    size_bytes: int
+
+
+class DocumentListResponse(BaseModel):
+    """Listing of available documents in the knowledge base."""
+
+    documents: List[DocumentInfo]
+
+
+class HealthResponse(BaseModel):
+    """Simple health-check response."""
+
+    status: str = "ok"
+    ollama_base_url: str

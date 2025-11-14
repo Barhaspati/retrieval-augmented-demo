@@ -1,47 +1,155 @@
 """Retrieval and answer synthesis pipeline using LlamaIndex."""
 from __future__ import annotations
 
+import json
+import re
 import statistics
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple, TypedDict
 
 from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.core.schema import NodeWithScore
 
-from .llm import ANSWER_SYSTEM_PROMPT, COMPLETENESS_SYSTEM_PROMPT
+from .llm import (
+    ANSWER_SYSTEM_PROMPT,
+    COMPLETENESS_SYSTEM_PROMPT,
+    FOLLOWUP_SYSTEM_PROMPT,
+    QUESTION_REWRITE_SYSTEM_PROMPT,
+)
 from .llm import ask_json, configure_llamaindex
+from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
 
+MAX_CONTEXT_ENTRIES = 6
+MAX_HISTORY_MESSAGES = 8
 
-def _format_context(nodes: List[NodeWithScore]) -> str:
-    formatted: List[str] = []
+
+class ContextEntry(TypedDict, total=False):
+    """Structured representation of a retrieved node excerpt."""
+
+    rank: int
+    score: float
+    source: str
+    excerpt: str
+
+
+Callback = Callable[[Dict[str, Any]], None]
+
+
+def _emit(callback: Callback | None, **event: Any) -> None:
+    """Safely emit a structured event to the optional callback."""
+
+    if callback is None:
+        return
+    try:
+        callback(dict(event))
+    except Exception:  # pragma: no cover - defensive best effort
+        return
+
+
+def _node_text(node_with_score: NodeWithScore) -> str:
+    node = node_with_score.node
+    content_getter = getattr(node, "get_content", None)
+    if callable(content_getter):
+        return content_getter() or ""
+    return getattr(node, "text", "") or ""
+
+
+def _is_low_value_text(text: str) -> bool:
+    lowered = text.strip().lower()
+    if not lowered:
+        return True
+    short_phrases = {
+        "no relationships found.",
+        "no relationships found",
+        "i am sorry, i cannot answer your question.",
+        "i cannot answer your question.",
+        "unknown",
+        "no.",
+        "no",
+        "none",
+    }
+    if lowered in short_phrases:
+        return True
+    apology_tokens = (
+        "i am sorry",
+        "sorry,",
+        "cannot answer",
+        "no relevant relationships",
+        "do not have any information",
+        "no information",
+        "not enough information",
+        "insufficient information",
+    )
+    return any(token in lowered for token in apology_tokens)
+
+
+def _build_context(nodes: Sequence[NodeWithScore]) -> List[ContextEntry]:
+    entries: List[ContextEntry] = []
     for idx, node_with_score in enumerate(nodes, start=1):
-        node = node_with_score.node
-        metadata = node.metadata or {}
-        source = metadata.get("file_path") or metadata.get("source") or "unknown"
-        content_getter = getattr(node, "get_content", None)
-        if callable(content_getter):
-            raw_text = content_getter()
-        else:
-            raw_text = getattr(node, "text", "")
-        snippet = raw_text.strip().replace("\n", " ")
-        snippet = snippet[:400] + ("…" if len(snippet) > 400 else "")
-        formatted.append(f"[{idx}] Source: {source}\n{snippet}")
-    return "\n\n".join(formatted)
+        metadata = node_with_score.node.metadata or {}
+        source = metadata.get("file_path") or metadata.get(
+            "source") or "unknown"
+        raw_text = _node_text(node_with_score).strip()
+        if not raw_text:
+            continue
+        single_line = re.sub(r"\s+", " ", raw_text)
+        excerpt = single_line[:600] + ("…" if len(single_line) > 600 else "")
+        if _is_low_value_text(excerpt):
+            continue
+        score = float(node_with_score.score or 0.0)
+        entries.append(
+            ContextEntry(
+                rank=idx,
+                score=score,
+                source=str(source),
+                excerpt=excerpt,
+            )
+        )
+    return entries
 
 
-def _context_statistics(nodes: List[NodeWithScore]) -> Dict[str, Any]:
+def _format_context_preview(entries: Sequence[ContextEntry]) -> str:
+    parts: List[str] = []
+    for idx, entry in enumerate(entries, start=1):
+        score = float(entry.get("score", 0.0))
+        parts.append(
+            f"[{idx}] {entry.get('source', 'unknown')} (score={score:.3f})\n"
+            f"{entry.get('excerpt', '')}"
+        )
+    return "\n\n".join(parts)
+
+
+def _format_context_text(entries: Sequence[ContextEntry]) -> str:
+    lines: List[str] = []
+    for entry in entries:
+        rank = entry.get("rank")
+        source = entry.get("source", "unknown")
+        score = float(entry.get("score", 0.0))
+        header = f"[{rank}] {source} (score={score:.3f})" if rank is not None else f"{source} (score={score:.3f})"
+        excerpt = entry.get("excerpt", "")
+        lines.append(f"{header}\n{excerpt}")
+    return "\n\n".join(lines)
+
+
+def _format_history_text(history: Sequence[Dict[str, str]]) -> str:
+    if not history:
+        return ""
+    lines: List[str] = []
+    for item in history:
+        role = item.get("role", "").strip().upper()
+        content = item.get("content", "").strip()
+        if not role or not content:
+            continue
+        lines.append(f"{role}: {content}")
+    return "\n\n".join(lines)
+
+
+def _context_statistics(nodes: Sequence[NodeWithScore]) -> Dict[str, Any]:
     if not nodes:
         return {"document_count": 0, "avg_score": 0.0, "total_chars": 0}
     scores = [node_with_score.score or 0.0 for node_with_score in nodes]
-    total_chars = 0
-    for node_with_score in nodes:
-        node = node_with_score.node
-        content_getter = getattr(node, "get_content", None)
-        if callable(content_getter):
-            text = content_getter()
-        else:
-            text = getattr(node, "text", "")
-        total_chars += len(text)
+    total_chars = sum(len(_node_text(node_with_score))
+                      for node_with_score in nodes)
     return {
         "document_count": len(nodes),
         "avg_score": float(statistics.mean(scores)) if scores else 0.0,
@@ -58,42 +166,414 @@ def _retrieve_nodes(question: str) -> List[NodeWithScore]:
     return list(retriever.retrieve(question))
 
 
-def retrieve_and_answer(question: str) -> Dict[str, Any]:
-    """Run the retrieval pipeline and return structured outputs."""
-    nodes = _retrieve_nodes(question)
-    context = _format_context(nodes) if nodes else "No documents retrieved."
-    context_stats = _context_statistics(nodes)
-
-    context_sources = []
+def _dedupe_nodes(nodes: Sequence[NodeWithScore]) -> List[NodeWithScore]:
+    seen: set[str] = set()
+    unique: List[NodeWithScore] = []
     for node_with_score in nodes:
         node = node_with_score.node
-        metadata = node.metadata or {}
-        source = metadata.get("file_path") or metadata.get("source") or "unknown"
-        context_sources.append(source)
+        node_id = getattr(node, "node_id", None) or getattr(node, "id_", None)
+        if isinstance(node_id, str):
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+        unique.append(node_with_score)
+    return unique
+
+
+def _collect_triplets(metadata: Dict[str, Any]) -> List[str]:
+    raw_candidates = metadata.get("triplets") or metadata.get("relationships")
+    triplets: List[str] = []
+    seen: set[str] = set()
+
+    def _record(candidate: Any) -> None:
+        text = re.sub(r"\s+", " ", str(candidate)).strip()
+        if not text or _is_low_value_text(text) or text in seen:
+            return
+        seen.add(text)
+        triplets.append(text)
+
+    if isinstance(raw_candidates, list):
+        for item in raw_candidates:
+            if isinstance(item, str):
+                _record(item)
+            elif isinstance(item, dict):
+                parts = [
+                    str(item.get(key))
+                    for key in ("subject", "relation", "object", "head", "tail")
+                    if item.get(key)
+                ]
+                if parts:
+                    _record(" | ".join(parts))
+            else:
+                _record(item)
+    elif isinstance(raw_candidates, dict):
+        parts = [
+            str(raw_candidates.get(key))
+            for key in ("subject", "relation", "object", "head", "tail")
+            if raw_candidates.get(key)
+        ]
+        if parts:
+            _record(" | ".join(parts))
+    elif isinstance(raw_candidates, str):
+        for line in raw_candidates.splitlines():
+            _record(line)
+
+    triplet_str = metadata.get("triplet_str")
+    if isinstance(triplet_str, str):
+        for line in triplet_str.splitlines():
+            _record(line)
+
+    return triplets
+
+
+def _query_knowledge_graph(question: str) -> Tuple[List[NodeWithScore], str | None, List[str]]:
+    try:
+        configure_llamaindex()
+        kg_index = load_knowledge_graph()
+    except RuntimeError:
+        return [], None, []
+
+    query_engine = kg_index.as_query_engine(
+        include_text=True,
+        similarity_top_k=6,
+        response_mode="tree_summarize",
+    )
+    response = query_engine.query(question)
+    if response is None:
+        return [], None, []
+
+    nodes = list(getattr(response, "source_nodes", []) or [])
+
+    summary: str | None = None
+    raw_summary = getattr(response, "response", None)
+    if raw_summary:
+        summary = str(raw_summary).strip() or None
+        if summary and _is_low_value_text(summary):
+            summary = None
+
+    triplets: List[str] = []
+    for node_with_score in nodes:
+        metadata = getattr(node_with_score.node, "metadata", {}) or {}
+        triplets.extend(_collect_triplets(metadata))
+
+    # Preserve order while deduplicating
+    seen: set[str] = set()
+    unique_triplets: List[str] = []
+    for triplet in triplets:
+        if triplet not in seen:
+            seen.add(triplet)
+            unique_triplets.append(triplet)
+
+    if not nodes and not unique_triplets:
+        return [], None, []
+
+    return nodes, summary, unique_triplets
+
+
+def _normalise_entries(entries: Sequence[ContextEntry]) -> List[ContextEntry]:
+    normalised: List[ContextEntry] = []
+    for idx, entry in enumerate(entries, start=1):
+        normalised.append(
+            ContextEntry(
+                rank=idx,
+                score=float(entry.get("score", 0.0)),
+                source=str(entry.get("source", "unknown")),
+                excerpt=str(entry.get("excerpt", "")),
+            )
+        )
+    return normalised
+
+
+def _should_generate_follow_up(answer_json: Dict[str, Any], completeness_json: Dict[str, Any]) -> bool:
+    answer_text = str(answer_json.get("answer", "")).strip().lower()
+    if not answer_text or answer_text in {"unknown", "n/a", "none"}:
+        return True
+    missing_info = answer_json.get("missing_info") or []
+    if isinstance(missing_info, list) and missing_info:
+        return True
+    completeness = str(completeness_json.get(
+        "completeness", "")).strip().lower()
+    return completeness == "low"
+
+
+def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[str, str]]:
+    if not history:
+        return []
+
+    allowed_roles = {"user", "assistant", "system"}
+    normalised: List[Dict[str, str]] = []
+
+    for item in history:
+        if item is None:
+            continue
+        if hasattr(item, "dict") and callable(getattr(item, "dict")):
+            data = item.dict()
+        elif isinstance(item, dict):
+            data = item
+        else:
+            continue
+
+        role = str(data.get("role", "")).strip().lower()
+        content = str(data.get("content", "")).strip()
+        if role not in allowed_roles or not content:
+            continue
+
+        normalised.append({"role": role, "content": content})
+
+    if len(normalised) > MAX_HISTORY_MESSAGES:
+        normalised = normalised[-MAX_HISTORY_MESSAGES:]
+
+    return normalised
+
+
+def _rewrite_question(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> Tuple[str, bool, str | None]:
+    if not history:
+        return question, False, None
+
+    payload = {
+        "question": question,
+        "history": list(history),
+    }
+
+    prompt = (
+        "Rewrite the user's latest question so it can be answered without reading the previous conversation. "
+        "Preserve intent and important qualifiers. If no rewrite is needed, return the original question.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON using the schema {\"rewritten_question\": string, \"changed\": boolean, \"justification\": string}."
+    )
+
+    try:
+        rewrite_json = ask_json(QUESTION_REWRITE_SYSTEM_PROMPT, prompt)
+    except Exception:
+        return question, False, None
+
+    candidate = str(rewrite_json.get(
+        "rewritten_question", "")).strip() or question
+    changed = bool(rewrite_json.get("changed", False))
+    if not changed and candidate.lower() != question.lower():
+        changed = True
+    justification = str(rewrite_json.get("justification", "")).strip() or None
+
+    return candidate, changed, justification
+
+
+def _build_follow_up_payload(
+    question: str,
+    answer_json: Dict[str, Any],
+    completeness_json: Dict[str, Any],
+    context_entries: Sequence[ContextEntry],
+    history: Sequence[Dict[str, str]] | None,
+    standalone_question: str,
+    context_text: str | None,
+    history_text: str | None,
+    graph_info: Dict[str, Any] | None,
+) -> Dict[str, Any] | None:
+    payload: Dict[str, Any] = {
+        "question": question,
+        "standalone_question": standalone_question,
+        "answer": answer_json,
+        "completeness": completeness_json,
+        "context": list(context_entries),
+        "history": list(history or []),
+    }
+    if context_text:
+        payload["context_text"] = context_text
+    if history_text:
+        payload["history_text"] = history_text
+    if graph_info:
+        payload["knowledge_graph"] = graph_info
+
+    prompt = (
+        "Decide whether a clarifying follow-up is needed using the payload below.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON."
+    )
+
+    try:
+        follow_up_json = ask_json(FOLLOWUP_SYSTEM_PROMPT, prompt)
+    except Exception as exc:
+        return {
+            "should_ask": True,
+            "questions": [
+                "Could you provide more specific details so I can improve the answer?",
+            ],
+            "justification": f"LLM error when generating follow-up: {exc}",
+        }
+
+    should_ask = bool(follow_up_json.get("should_ask"))
+    if not should_ask:
+        return {
+            "should_ask": False,
+            "questions": [],
+            "justification": str(follow_up_json.get("justification", "")),
+        }
+
+    questions = follow_up_json.get("questions") or []
+    if not isinstance(questions, list):
+        questions = [str(questions)]
+    normalised_questions = [str(item).strip()
+                            for item in questions if str(item).strip()]
+    if not normalised_questions:
+        normalised_questions = [
+            "Could you clarify the parts of the question that are most important to you?",
+        ]
+
+    justification = str(follow_up_json.get("justification", "")).strip()
+
+    return {
+        "should_ask": True,
+        "questions": normalised_questions,
+        "justification": justification,
+    }
+
+
+def retrieve_and_answer(
+    question: str,
+    history: Sequence[Dict[str, Any]] | None = None,
+    callback: Callback | None = None,
+) -> Dict[str, Any]:
+    _emit(
+        callback,
+        type="status",
+        stage="start",
+        message="Received question.",
+        question=question,
+    )
+    normalised_history = _normalise_history(history)
+    standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
+        question, normalised_history
+    )
+    search_question = standalone_question or question
+
+    _emit(
+        callback,
+        type="rewrite",
+        stage="rewrite",
+        message=f"Determined standalone question., {standalone_question}",
+        standalone_question=search_question,
+        changed=rewrite_changed,
+        justification=rewrite_reason,
+    )
+
+    vector_nodes = _retrieve_nodes(search_question)
+    kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(search_question)
+    combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
+
+    context_entries = _build_context(combined_nodes)
+    context_entries = list(context_entries[:MAX_CONTEXT_ENTRIES])
+
+    context_stats = _context_statistics(combined_nodes)
+
+    if kg_summary:
+        summary_excerpt = re.sub(r"\s+", " ", kg_summary).strip()
+        if len(summary_excerpt) > 600:
+            summary_excerpt = summary_excerpt[:600] + "…"
+        context_entries.append(
+            ContextEntry(
+                rank=0,
+                score=1.0,
+                source="knowledge_graph:summary",
+                excerpt=summary_excerpt,
+            )
+        )
+
+    context_entries = _normalise_entries(context_entries)
+    context_text = _format_context_text(context_entries)
+    history_text = _format_history_text(normalised_history)
+    context_preview = _format_context_preview(context_entries)
+    context_sources = [entry.get("source", "unknown")
+                       for entry in context_entries]
+
+    _emit(
+        callback,
+        type="retrieval",
+        stage="retrieval",
+        message=f"Retrieved {len(context_entries)} context entries.",
+        context_preview=context_preview,
+        sources=context_sources,
+        context_stats=context_stats,
+    )
+
+    graph_info: Dict[str, Any] = {}
+    if kg_summary:
+        graph_info["summary"] = kg_summary
+    if kg_triplets:
+        graph_info["triplets"] = kg_triplets
+
+    if graph_info:
+        _emit(
+            callback,
+            type="knowledge_graph",
+            stage="retrieval",
+            message=f"Merged knowledge-graph insights. {graph_info}",
+            knowledge_graph=graph_info,
+        )
+
+    prompt_payload: Dict[str, Any] = {
+        "question": question,
+        "standalone_question": search_question,
+        "context": context_entries,
+        "context_text": context_text,
+        "context_preview": context_preview,
+        "context_stats": context_stats,
+        "conversation": normalised_history,
+        "history_text": history_text,
+    }
+    if graph_info:
+        prompt_payload["knowledge_graph"] = graph_info
 
     answer_prompt = (
-        f"Question: {question}\n\n"
-        f"Context:\n{context}\n\n"
-        "Respond strictly with JSON."
+        "Use the JSON payload below, which contains the user's question, an optional standalone "
+        "rewrite, retrieved context entries, and any knowledge-graph notes. Base your answer strictly "
+        "on that information.\n\n"
+        f"Payload:\n{json.dumps(prompt_payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON using the instructed schema."
+    )
+    _emit(
+        callback,
+        type="status",
+        stage="answer",
+        message="Generating grounded answer…",
     )
     try:
         answer_json = ask_json(ANSWER_SYSTEM_PROMPT, answer_prompt)
-    except Exception as exc:  # pragma: no cover - defensive fallback
+    except Exception as exc:
         answer_json = {
             "answer": "unknown",
             "confidence": 0.0,
             "missing_info": [f"LLM error: {exc}"],
         }
 
+    _emit(
+        callback,
+        type="answer",
+        stage="answer",
+        message=f"Answer model completed. {answer_json}",
+        answer=answer_json,
+    )
+
+    completeness_payload = dict(prompt_payload)
+    completeness_payload["proposed_answer"] = answer_json
+
     completeness_prompt = (
-        f"Question: {question}\n"
-        f"Context statistics: {context_stats}\n"
-        f"Context snippets:\n{context}\n\n"
+        "You evaluate whether the retrieved snippets are sufficient for the question shown. Use the "
+        "JSON payload below.\n\n"
+        f"Payload:\n{json.dumps(completeness_payload, ensure_ascii=False, indent=2)}\n\n"
         "Respond strictly with JSON."
     )
+    _emit(
+        callback,
+        type="status",
+        stage="completeness",
+        message="Assessing completeness…",
+    )
     try:
-        completeness_json = ask_json(COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
-    except Exception as exc:  # pragma: no cover - defensive fallback
+        completeness_json = ask_json(
+            COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
+    except Exception as exc:
         completeness_json = {
             "completeness": "low",
             "confidence": 0.0,
@@ -101,11 +581,74 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
             "enrichment_sources": [],
         }
 
+    _emit(
+        callback,
+        type="completeness",
+        stage="completeness",
+        message=f"Completeness check finished. {completeness_json}",
+        completeness=completeness_json,
+    )
+
+    follow_up: Dict[str, Any] | None = None
+    if _should_generate_follow_up(answer_json, completeness_json):
+        follow_up = _build_follow_up_payload(
+            question,
+            answer_json,
+            completeness_json,
+            context_entries,
+            normalised_history,
+            search_question,
+            context_text if context_text else None,
+            history_text if history_text else None,
+            graph_info if graph_info else None,
+        )
+
+    if follow_up:
+        _emit(
+            callback,
+            type="follow_up",
+            stage="follow_up",
+            message=f"Clarifying follow-up suggested. {follow_up}",
+            follow_up=follow_up,
+        )
+    else:
+        _emit(
+            callback,
+            type="follow_up",
+            stage="follow_up",
+            message="No follow-up questions required.",
+            follow_up={"should_ask": False},
+        )
+
+    strategies = ["llamaindex_vector_search"]
+    if kg_nodes or kg_summary or kg_triplets:
+        strategies.append("knowledge_graph")
+
+    rewrite_info: Dict[str, Any] | None = None
+    if rewrite_changed or rewrite_reason:
+        rewrite_info = {"changed": rewrite_changed}
+        if rewrite_reason:
+            rewrite_info["justification"] = rewrite_reason
+
+    _emit(
+        callback,
+        type="status",
+        stage="final",
+        message="Assembling final response…",
+    )
+
     return {
         "question": question,
+        "standalone_question": search_question,
         "answer": answer_json,
         "completeness": completeness_json,
         "sources": context_sources,
         "context_stats": context_stats,
-        "retrieval_strategy": "llamaindex_vector_search",
+        "context": context_entries,
+        "context_preview": context_preview,
+        "context_text": context_text or None,
+        "history_text": history_text or None,
+        "retrieval_strategy": " + ".join(strategies),
+        "follow_up": follow_up,
+        "rewrite": rewrite_info,
     }
