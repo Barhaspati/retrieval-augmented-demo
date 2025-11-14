@@ -126,6 +126,14 @@ class ContextEntry(TypedDict, total=False):
     excerpt: str
 
 
+METADATA_SYSTEM_KEYS = {
+    "derivation_requested",
+    "follow_up_pending",
+    "research_mode",
+    "research_plan_present",
+}
+
+
 Callback = Callable[[Dict[str, Any]], None]
 
 
@@ -546,6 +554,30 @@ def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[st
     return normalised
 
 
+def _is_metadata_message(message: Dict[str, str]) -> bool:
+    if message.get("role") != "system":
+        return False
+    content = message.get("content", "").strip()
+    if not content:
+        return False
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(key in data for key in METADATA_SYSTEM_KEYS)
+
+
+def _filter_prompt_history(history: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    filtered: List[Dict[str, str]] = []
+    for item in history:
+        if _is_metadata_message(item):
+            continue
+        filtered.append(item)
+    return filtered
+
+
 def _contains_reasoning_keyword(text: str) -> bool:
     lowered = text.lower()
     for keyword in REASONING_KEYWORDS:
@@ -814,11 +846,12 @@ def retrieve_and_answer(
         question=question,
     )
     normalised_history = _normalise_history(history)
+    prompt_history = _filter_prompt_history(normalised_history)
     derivation_requested = _detect_reasoning_intent(
         question, normalised_history)
     research_mode = _detect_research_mode(question, normalised_history)
     standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
-        question, normalised_history
+        question, prompt_history
     )
     search_question = standalone_question or question
 
@@ -856,7 +889,7 @@ def retrieve_and_answer(
 
     context_entries = _normalise_entries(context_entries)
     context_text = _format_context_text(context_entries)
-    history_text = _format_history_text(normalised_history)
+    history_text = _format_history_text(prompt_history)
     context_preview = _format_context_preview(context_entries)
     context_sources = [entry.get("source", "unknown")
                        for entry in context_entries]
@@ -893,7 +926,7 @@ def retrieve_and_answer(
         "context_text": context_text,
         "context_preview": context_preview,
         "context_stats": context_stats,
-        "conversation": normalised_history,
+        "conversation": prompt_history,
         "history_text": history_text,
     }
     if derivation_requested:
@@ -916,7 +949,7 @@ def retrieve_and_answer(
             context_text,
             history_text,
             graph_info,
-            normalised_history,
+            prompt_history,
         )
         if research_plan:
             prompt_payload["research_plan"] = research_plan
@@ -1019,7 +1052,7 @@ def retrieve_and_answer(
             answer_json,
             completeness_json,
             context_entries,
-            normalised_history,
+            prompt_history,
             search_question,
             context_text if context_text else None,
             history_text if history_text else None,
