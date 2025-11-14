@@ -6,7 +6,7 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
-3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries parsed directly from `challange.md`, ensuring comparisons across challenges stay grounded.
+3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries and comparison hints parsed directly from `challange.md`, ensuring challenge-to-challenge answers stay grounded.
 4. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
 5. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
 6. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.

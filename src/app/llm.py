@@ -14,7 +14,9 @@ from .ollama_utils import ensure_ollama_available
 
 
 ANSWER_SYSTEM_PROMPT = """You are an expert analyst that answers questions using the provided context payload.
-The payload is JSON containing the user's question and an array of context snippets.
+The payload is JSON containing the user's question, an array of context snippets, and structured
+knowledge. The knowledge object contains a `challenges` array plus, when relevant, a
+`comparison` block that summarises differences between challenges.
 Return a JSON object with the following schema:
 {
   "answer": string,  // clear and direct answer or "unknown"
@@ -23,8 +25,9 @@ Return a JSON object with the following schema:
 }
 Use only information that appears in the snippets. If the snippets do not contain enough data,
 set "answer" to "unknown", set "confidence" to 0.0, and describe what is missing in "missing_info".
-Provide a grounded answer that explicitly contrasts the relevant concepts when multiple challenges
-are mentioned. Respond with valid JSON only."""
+When multiple challenges are referenced, summarise each challenge separately and clearly explain
+how they differ using the comparison hints. Provide a grounded answer that explicitly contrasts the
+relevant concepts. Respond with valid JSON only."""
 
 COMPLETENESS_SYSTEM_PROMPT = """You evaluate whether the retrieved snippets are sufficient for a question.
 The payload is JSON containing the question, snippet list, and retrieval statistics.

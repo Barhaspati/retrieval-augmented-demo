@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List, Sequence
 
 from . import config
 
@@ -225,3 +225,69 @@ def build_context_snippets(
         info.context_excerpt(max_items_per_section=max_items)
         for info in get_challenge_infos(numbers)
     ]
+
+
+def _primary_focus(info: ChallengeInfo) -> str:
+    """Return a short phrase that captures the main theme of *info*."""
+
+    for key in ("core_concept", "details"):
+        values = info.sections.get(key)
+        if values:
+            return values[0]
+    if info.raw_text:
+        for line in info.raw_text.splitlines():
+            cleaned = line.strip()
+            if cleaned:
+                return cleaned
+    return info.title
+
+
+def build_comparison_payload(numbers: Iterable[int] | None = None) -> Dict[str, Any] | None:
+    """Return structured comparison data for the requested challenges."""
+
+    infos = get_challenge_infos(numbers)
+    if len(infos) < 2:
+        return None
+
+    focus: Dict[int, Dict[str, object]] = {}
+    summary_lines: List[str] = []
+    for info in infos:
+        highlight = _primary_focus(info)
+        summary_lines.append(f"Challenge {info.number} – {info.title}: {highlight}")
+        focus[info.number] = {
+            "title": info.title,
+            "core_concept": info.sections.get("core_concept", []),
+            "core_requirements": info.sections.get("core_requirements", []),
+            "expectations": info.sections.get("expectations", []),
+            "stretch_goals": info.sections.get("stretch_goals", []),
+            "highlight": highlight,
+        }
+
+    if len(infos) == 2:
+        first, second = infos
+        comparison_text = (
+            f"Challenge {first.number} focuses on {focus[first.number]['highlight']} whereas "
+            f"Challenge {second.number} emphasises {focus[second.number]['highlight']}."
+        )
+    else:
+        comparison_text = " | ".join(summary_lines)
+
+    return {
+        "summary": summary_lines,
+        "comparison": comparison_text,
+        "by_challenge": focus,
+    }
+
+
+def build_comparison_snippet(numbers: Iterable[int] | None = None) -> str | None:
+    """Return a short, human-readable comparison snippet for *numbers*."""
+
+    payload = build_comparison_payload(numbers)
+    if not payload:
+        return None
+
+    lines = [payload["comparison"]]
+    for summary in payload["summary"]:
+        if summary not in lines:
+            lines.append(summary)
+    return " | ".join(lines)

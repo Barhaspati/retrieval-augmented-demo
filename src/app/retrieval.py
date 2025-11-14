@@ -11,6 +11,8 @@ from llama_index.core.schema import NodeWithScore
 
 from .knowledge import (
     available_challenge_numbers,
+    build_comparison_payload,
+    build_comparison_snippet,
     build_context_snippets,
     build_payload as build_challenge_payload,
 )
@@ -135,15 +137,17 @@ def _prioritise_expected_topics(
 def _append_challenge_context(
     entries: List[ContextEntry],
     challenge_numbers: List[int],
-) -> Tuple[List[ContextEntry], List[Dict[str, object]]]:
+) -> Tuple[List[ContextEntry], Dict[str, object]]:
     if not challenge_numbers:
-        return entries, []
+        return entries, {}
 
     snippets = build_context_snippets(challenge_numbers)
-    payload = build_challenge_payload(challenge_numbers)
+    challenge_payload = build_challenge_payload(challenge_numbers)
+    comparison_payload = build_comparison_payload(challenge_numbers)
 
-    if not snippets:
-        return entries, payload
+    knowledge_payload: Dict[str, object] = {"challenges": challenge_payload}
+    if comparison_payload:
+        knowledge_payload["comparison"] = comparison_payload
 
     augmented = list(entries)
     existing_sources = {entry.get("source") for entry in augmented}
@@ -160,7 +164,22 @@ def _append_challenge_context(
             )
         )
         existing_sources.add(source_label)
-    return augmented, payload
+
+    comparison_snippet = build_comparison_snippet(challenge_numbers)
+    if comparison_snippet:
+        source_label = "knowledge:comparison"
+        if source_label not in existing_sources:
+            augmented.append(
+                ContextEntry(
+                    rank=0,
+                    score=1.0,
+                    source=source_label,
+                    excerpt=comparison_snippet,
+                )
+            )
+            existing_sources.add(source_label)
+
+    return augmented, knowledge_payload
 
 
 def _normalise_entries(entries: List[ContextEntry]) -> List[ContextEntry]:
