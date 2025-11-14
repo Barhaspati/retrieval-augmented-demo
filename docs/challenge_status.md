@@ -6,7 +6,7 @@ This project targets **Challenge 2: AI-Powered Knowledge Base Search & Enrichmen
 |-------------|--------|-------|
 | Document upload & storage | ✅ Implemented | Upload from the FastAPI UI/API or CLI; files persist under `documents/` and become retrievable chunks in `storage/`.|
 | Natural language search | ✅ Implemented | CLI and `/api/query` perform LlamaIndex vector search against the persisted nodes.|
-| AI-generated answers | ✅ Implemented | Structured JSON prompts plus post-processing heuristics curb hallucinations and highlight missing topics.|
+| AI-generated answers | ✅ Implemented | Structured JSON prompts plus challenge-aware knowledge fallbacks curb hallucinations and highlight missing topics.|
 | Completeness detection | ✅ Implemented | The completeness judge consumes the same structured payload and inherits the heuristic gap detection.|
 | Enrichment suggestion | ✅ Implemented | `enrichment_sources` continue to recommend follow-up material when coverage is thin.|
 | Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI surfaces upload/ingest/query status and retrieved snippets.|

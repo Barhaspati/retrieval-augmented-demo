@@ -6,10 +6,11 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
-3. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
-4. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
-5. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
-6. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
+3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries parsed directly from `challange.md`, ensuring comparisons across challenges stay grounded.
+4. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges.
+5. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
+6. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying.
+7. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results and the current document inventory.
 
 ## Setup
 
@@ -24,11 +25,11 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
    ```bash
    ollama pull nomic-embed-text   # embedding model used during ingestion
-   ollama pull qwen2:1.5b         # default chat model for answering questions
+   ollama pull gemma3:4b          # default chat model for answering questions
    ollama serve                   # start the Ollama HTTP service
    ```
 
-   Override the defaults with `APP_EMBEDDING_MODEL` or `APP_MODEL` if you prefer different Ollama models. The service URL and timeouts can be adjusted through the environment variables in `src/app/config.py`.
+   Override the defaults with `APP_EMBEDDING_MODEL` or `APP_MODEL` if you prefer different Ollama models (the fallback remains `gemma3:4b`). The service URL and timeouts can be adjusted through the environment variables in `src/app/config.py`.
 
 ## Usage
 

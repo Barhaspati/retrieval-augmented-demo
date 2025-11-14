@@ -9,6 +9,11 @@ from typing import Any, Dict, Iterable, List, Tuple, TypedDict
 from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.core.schema import NodeWithScore
 
+from .knowledge import (
+    available_challenge_numbers,
+    build_context_snippets,
+    build_payload as build_challenge_payload,
+)
 from .llm import ANSWER_SYSTEM_PROMPT, COMPLETENESS_SYSTEM_PROMPT
 from .llm import ask_json, configure_llamaindex
 from .vectorstore import load_index
@@ -53,6 +58,17 @@ def _build_context(nodes: List[NodeWithScore]) -> Tuple[List[ContextEntry], str]
     return entries, "\n\n".join(formatted_preview)
 
 
+def _format_context_preview(entries: List[ContextEntry]) -> str:
+    parts: List[str] = []
+    for idx, entry in enumerate(entries, start=1):
+        score = float(entry.get("score", 0.0))
+        parts.append(
+            f"[{idx}] {entry.get('source', 'unknown')} (score={score:.3f})\n"
+            f"{entry.get('excerpt', '')}"
+        )
+    return "\n\n".join(parts)
+
+
 def _context_statistics(nodes: List[NodeWithScore]) -> Dict[str, Any]:
     if not nodes:
         return {"document_count": 0, "avg_score": 0.0, "total_chars": 0}
@@ -77,14 +93,88 @@ def _retrieve_nodes(question: str) -> List[NodeWithScore]:
     return list(retriever.retrieve(question))
 
 
-def _expected_topics(question: str) -> List[str]:
+def _extract_challenge_numbers(question: str) -> List[int]:
     pattern = re.compile(r"challenge\s*(\d+)", re.IGNORECASE)
-    matches = {f"challenge {match}" for match in pattern.findall(question)}
+    matches = {int(match) for match in pattern.findall(question) if match.isdigit()}
     return sorted(matches)
+
+
+def _requested_challenges(question: str) -> List[int]:
+    extracted = _extract_challenge_numbers(question)
+    if extracted:
+        return extracted
+    if "challenge" in question.lower():
+        return available_challenge_numbers()
+    return []
 
 
 def _aggregate_text(entries: Iterable[ContextEntry]) -> str:
     return " ".join(entry.get("excerpt", "") for entry in entries).lower()
+
+
+def _prioritise_expected_topics(
+    entries: List[ContextEntry],
+    expected_numbers: List[int],
+) -> List[ContextEntry]:
+    if not expected_numbers:
+        return entries
+    expected_labels = [f"challenge {number}" for number in expected_numbers]
+    relevant: List[ContextEntry] = []
+    others: List[ContextEntry] = []
+    for entry in entries:
+        excerpt = (entry.get("excerpt") or "").lower()
+        if any(label in excerpt for label in expected_labels):
+            relevant.append(entry)
+        else:
+            others.append(entry)
+    if not relevant:
+        return entries
+    return relevant + others
+
+
+def _append_challenge_context(
+    entries: List[ContextEntry],
+    challenge_numbers: List[int],
+) -> Tuple[List[ContextEntry], List[Dict[str, object]]]:
+    if not challenge_numbers:
+        return entries, []
+
+    snippets = build_context_snippets(challenge_numbers)
+    payload = build_challenge_payload(challenge_numbers)
+
+    if not snippets:
+        return entries, payload
+
+    augmented = list(entries)
+    existing_sources = {entry.get("source") for entry in augmented}
+    for number, snippet in zip(challenge_numbers, snippets):
+        source_label = f"knowledge:challenge-{number}"
+        if source_label in existing_sources:
+            continue
+        augmented.append(
+            ContextEntry(
+                rank=0,
+                score=1.0,
+                source=source_label,
+                excerpt=snippet,
+            )
+        )
+        existing_sources.add(source_label)
+    return augmented, payload
+
+
+def _normalise_entries(entries: List[ContextEntry]) -> List[ContextEntry]:
+    normalised: List[ContextEntry] = []
+    for idx, entry in enumerate(entries, start=1):
+        normalised.append(
+            ContextEntry(
+                rank=idx,
+                score=float(entry.get("score", 0.0)),
+                source=str(entry.get("source", "unknown")),
+                excerpt=str(entry.get("excerpt", "")),
+            )
+        )
+    return normalised
 
 
 def retrieve_and_answer(question: str) -> Dict[str, Any]:
@@ -93,17 +183,30 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
     context_entries, context_preview = _build_context(nodes)
     context_stats = _context_statistics(nodes)
 
+    requested_challenges = _requested_challenges(question)
+
+    context_entries = _prioritise_expected_topics(context_entries, requested_challenges)
+    context_entries = context_entries[:4]
+    context_entries, knowledge_payload = _append_challenge_context(
+        context_entries,
+        requested_challenges,
+    )
+    context_entries = _normalise_entries(context_entries)
+    context_preview = _format_context_preview(context_entries)
+
     context_sources = [entry.get("source", "unknown") for entry in context_entries]
 
     payload = {
         "question": question,
         "context": context_entries,
         "context_preview": context_preview,
+        "knowledge": knowledge_payload,
     }
 
     answer_prompt = (
         "You are given a JSON payload containing a business question and snippets "
-        "retrieved from the knowledge base. Each snippet is an excerpt; do not "
+        "retrieved from the knowledge base plus structured challenge summaries "
+        "under the `knowledge` key. Each snippet is an excerpt; do not "
         "invent facts that are not present. Provide a precise and grounded "
         "answer, referencing every challenge that appears in the question.\n\n"
         f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
@@ -134,12 +237,18 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
             "enrichment_sources": [],
         }
 
-    expected_topics = _expected_topics(question)
-    if expected_topics:
+    if requested_challenges:
         aggregated_text = _aggregate_text(context_entries)
-        missing = [topic for topic in expected_topics if topic not in aggregated_text]
+        missing = [
+            number
+            for number in requested_challenges
+            if f"challenge {number}" not in aggregated_text
+        ]
         if missing:
-            missing_notes = [f"No supporting excerpts retrieved for {topic}." for topic in missing]
+            missing_notes = [
+                f"No supporting excerpts retrieved for challenge {number}."
+                for number in missing
+            ]
             existing_gaps = set(answer_json.get("missing_info") or [])
             answer_json.setdefault("missing_info", [])
             for note in missing_notes:
