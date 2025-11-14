@@ -457,6 +457,40 @@
         sendButton.disabled = disabled;
       }
 
+      function coerceAnswerText(value) {
+        if (value === null || value === undefined) {
+          return "";
+        }
+        if (typeof value === "string") {
+          return value;
+        }
+        if (typeof value === "number" || typeof value === "boolean") {
+          return String(value);
+        }
+        if (Array.isArray(value)) {
+          return value
+            .map((item) => coerceAnswerText(item).trim())
+            .filter(Boolean)
+            .join(" ");
+        }
+        if (typeof value === "object") {
+          const preferredKeys = ["answer", "content", "text", "message", "value", "response", "output"];
+          for (const key of preferredKeys) {
+            if (key in value) {
+              const candidate = coerceAnswerText(value[key]).trim();
+              if (candidate) {
+                return candidate;
+              }
+            }
+          }
+          return Object.values(value)
+            .map((item) => coerceAnswerText(item).trim())
+            .filter(Boolean)
+            .join(" ");
+        }
+        return "";
+      }
+
       function formatAssistantMessage(data) {
         const sections = [];
         const originalQuestion = (data.question || "").trim();
@@ -466,28 +500,20 @@
         }
 
         const answerPayload = data.answer;
-        let answerText = "";
-        if (typeof answerPayload === "string") {
-          answerText = answerPayload.trim();
-        } else if (answerPayload && typeof answerPayload === "object") {
-          const candidates = ["answer", "content", "text", "message", "value"];
-          for (const key of candidates) {
-            const candidate = answerPayload[key];
-            if (typeof candidate === "string" && candidate.trim()) {
-              answerText = candidate.trim();
-              break;
-            }
-          }
-        }
+        const answerText = coerceAnswerText(answerPayload).trim();
         if (answerText) {
           sections.push(answerText);
         }
 
         let missingInfo = [];
-        if (Array.isArray(answerPayload?.missing_info)) {
-          missingInfo = answerPayload.missing_info.filter((item) => String(item).trim()).map((item) => String(item).trim());
-        } else if (answerPayload?.missing_info) {
-          missingInfo = [String(answerPayload.missing_info).trim()];
+        if (answerPayload && typeof answerPayload === "object") {
+          if (Array.isArray(answerPayload.missing_info)) {
+            missingInfo = answerPayload.missing_info
+              .map((item) => String(item).trim())
+              .filter(Boolean);
+          } else if (answerPayload.missing_info) {
+            missingInfo = [String(answerPayload.missing_info).trim()];
+          }
         }
         if (missingInfo.length) {
           sections.push(`Still missing:\n• ${missingInfo.join("\n• ")}`);
