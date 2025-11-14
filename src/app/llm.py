@@ -13,49 +13,48 @@ from .embeddings import get_embed_model
 from .ollama_utils import ensure_ollama_available
 
 
-ANSWER_SYSTEM_PROMPT = """You are an expert analyst that answers questions using the provided context payload.
-The payload is JSON containing the user's question, an array of context snippets, and structured
-knowledge. The knowledge object contains a `challenges` array plus, when relevant, a
-`comparison` block that summarises differences between challenges, a `graph` section with
-knowledge-graph summaries, and a `locations` list with extracted filesystem paths and inferred
-operating systems.
-Return a JSON object with the following schema:
+ANSWER_SYSTEM_PROMPT = """You are an expert analyst answering questions using retrieved knowledge-base context.
+The payload is JSON containing the user's question, an optional standalone rewrite, a list of
+context snippets (each with `source`, `score`, and `excerpt`), optional knowledge-graph details,
+and a truncated conversation history.
+
+Think through the snippets before responding. Use only the supplied information. If it is
+insufficient, respond with "unknown", set the confidence to 0, and describe what extra data is
+needed in `missing_info`.
+
+Return JSON with this schema:
 {
-  "answer": string,  // clear and direct answer or "unknown"
-  "confidence": number,  // value between 0 and 1
-  "missing_info": string[]  // list of gaps required to answer fully, empty if none
+  "answer": string,        // direct answer or "unknown"
+  "confidence": number,    // 0–1 estimate of answer quality
+  "missing_info": string[] // gaps that prevented a complete answer
 }
-Use only information that appears in the snippets or structured knowledge. If the snippets do not contain enough data,
-set "answer" to "unknown", set "confidence" to 0.0, and describe what is missing in "missing_info".
-When multiple challenges are referenced, summarise each challenge separately and clearly explain
-how they differ using the comparison hints. Provide a grounded answer that explicitly contrasts the
-relevant concepts. When the user asks about locations or operating systems, rely on the provided
-path hints and state the exact path along with any available OS inference. Respond with valid JSON only."""
+
+Be precise, avoid speculation, and reflect any uncertainty in the confidence score. Respond with
+valid JSON only."""
 
 COMPLETENESS_SYSTEM_PROMPT = """You evaluate whether the retrieved snippets are sufficient for a question.
 The payload is JSON containing the question, snippet list, and retrieval statistics.
 Respond with JSON of the form:
 {
   "completeness": "high" | "medium" | "low",
-  "confidence": number,  // 0-1 estimate of your judgement
-  "gaps": string[],  // specific missing perspectives or details
-  "enrichment_sources": string[]  // suggested locations or data types to gather next
+  "confidence": number,  // 0–1 estimate of your judgement
+  "gaps": string[],       // specific missing perspectives or details
+  "enrichment_sources": string[]  // suggested documents or data types to gather next
 }
-Base your assessment strictly on the snippets and their coverage."""
+Base your assessment strictly on the snippets and any knowledge-graph notes provided."""
 
 FOLLOWUP_SYSTEM_PROMPT = """You help an assistant decide whether to ask the user for clarification or more data.
-You are given a JSON payload containing the user's original question, the assistant's
-proposed answer, completeness assessment, and any structured knowledge that was
-available. Reply with JSON using this schema:
+You are given a JSON payload containing the user's original question, the assistant's proposed
+answer, the completeness assessment, the retrieved snippets, and optional knowledge-graph notes.
+Reply with JSON using this schema:
 {
   "should_ask": boolean,
   "questions": string[],
   "justification": string
 }
-Only set "should_ask" to true when clarification would materially improve the
-answer or fill the listed gaps. Generate concise, specific follow-up questions
-that reference the missing information. When no follow-up is necessary return
-false with an empty question list and a short justification."""
+Only set "should_ask" to true when clarification would materially improve the answer or fill the
+listed gaps. Generate concise, specific follow-up questions referencing the missing information.
+When no follow-up is necessary return false with an empty question list and a short justification."""
 
 QUESTION_REWRITE_SYSTEM_PROMPT = """You transform conversational user questions into standalone retrieval queries.
 Input: JSON with fields `question` (string) and `history` (array of chat messages
@@ -82,6 +81,7 @@ def get_chat_model(model_name: str | None = None) -> Ollama:
         model=model_name or config.DEFAULT_MODEL,
         base_url=config.OLLAMA_BASE_URL,
         request_timeout=config.OLLAMA_REQUEST_TIMEOUT,
+        temperature=config.OLLAMA_TEMPERATURE,
     )
 
 

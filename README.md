@@ -6,14 +6,14 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 
 1. **Persistent LlamaIndex storage** that saves embeddings and index metadata under `storage/` for fast reloads.
 2. **Full Ollama stack**: both embeddings and chat completions run against locally hosted Ollama models (no LangChain dependency).
-3. **Challenge-aware knowledge fallback** enriches the prompt with structured summaries and comparison hints parsed directly from `challange.md`, ensuring challenge-to-challenge answers stay grounded.
+3. **Context-driven prompting** keeps the LLM grounded in retrieved snippets via refined system prompts—no challenge-specific hard-coding is required to get detailed answers.
 4. **Knowledge graph reasoning** builds and persists a LlamaIndex `KnowledgeGraphIndex` alongside the vector store so the answerer can chain multi-hop facts and expose the supporting triplets to the LLM.
-5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges, while noisy graph responses are filtered automatically.
+5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations and highlight missing context automatically.
 6. **Conversational follow-ups** trigger targeted clarifying questions whenever the answer is uncertain, helping users supply missing context for richer results.
 7. **Conversation-aware rewriting** normalises elliptical follow-up questions into standalone prompts so retrieval stays grounded even during multi-turn chats.
 8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser chat UI for uploads, ingestion, and interactive querying with follow-up recommendations surfaced inline.
 9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces chat responses, upload/ingest/query status, recommended follow-ups, and the current document inventory.
-10. **Location inference** automatically extracts filesystem paths from retrieved snippets, infers likely operating systems, and feeds them to the model so environment questions return precise answers.
+10. **Configurable generation behaviour** exposes Ollama temperature controls, letting you tune response creativity without touching the pipeline code.
 
 ## Setup
 
