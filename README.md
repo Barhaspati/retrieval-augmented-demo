@@ -12,7 +12,7 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 6. **Conversational follow-ups** trigger targeted clarifying questions whenever the answer is uncertain, helping users supply missing context for richer results.
 7. **Conversation-aware rewriting** normalises elliptical follow-up questions into standalone prompts so retrieval stays grounded even during multi-turn chats.
 8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser chat UI for uploads, ingestion, and interactive querying with follow-up recommendations surfaced inline.
-9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces chat responses, upload/ingest/query status, recommended follow-ups, and the current document inventory.
+9. **Status-rich UX**: CLI commands stream stage-by-stage progress, and the web console now displays real-time retrieval/LLM status updates alongside chat responses, follow-ups, and document inventory.
 10. **Configurable generation behaviour** exposes Ollama temperature controls (default `0.6`), letting you tune response creativity without touching the pipeline code.
 11. **Noise filtering for knowledge-graph outputs** drops empty graph summaries (e.g. "No.") before they reach the LLM, keeping answers anchored on actual document snippets.
 
@@ -76,8 +76,19 @@ Visit <http://localhost:8000> to:
 
 - Upload documents (with optional auto-ingestion)
 - Trigger ingestion manually for any folder
-- Chat with the knowledge base in a multi-turn thread that remembers context, rewrites follow-ups, and surfaces clarifying suggestions inline
+- Chat with the knowledge base in a multi-turn thread that remembers context, rewrites follow-ups, streams pipeline status updates, and surfaces clarifying suggestions inline
 - Inspect the latest structured response (answer JSON, completeness judgement, follow-up plan) alongside the current document inventory
+
+### JSON & streaming API
+
+All functionality is available programmatically via FastAPI:
+
+- `POST /api/upload` – upload one or more documents (optionally triggering ingestion).
+- `POST /api/ingest` – build/update the vector index and knowledge graph from stored documents.
+- `POST /api/query` – synchronous question answering that returns a `QueryResult` payload.
+- `POST /api/query/stream` – newline-delimited JSON stream that emits pipeline progress events (`status`, `retrieval`, `answer`, etc.) and finishes with the same `QueryResult` payload used elsewhere.
+
+The streaming endpoint powers the browser chat experience and can be consumed with any HTTP client capable of parsing chunked NDJSON responses.
 
 ## Project Structure
 

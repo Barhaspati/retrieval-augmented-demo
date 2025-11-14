@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
-from typing import Any, Dict, Iterable, List, Sequence, Tuple, TypedDict
+from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple, TypedDict
 
 from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.core.schema import NodeWithScore
@@ -30,6 +30,20 @@ class ContextEntry(TypedDict, total=False):
     score: float
     source: str
     excerpt: str
+
+
+Callback = Callable[[Dict[str, Any]], None]
+
+
+def _emit(callback: Callback | None, **event: Any) -> None:
+    """Safely emit a structured event to the optional callback."""
+
+    if callback is None:
+        return
+    try:
+        callback(dict(event))
+    except Exception:  # pragma: no cover - defensive best effort
+        return
 
 
 def _node_text(node_with_score: NodeWithScore) -> str:
@@ -402,12 +416,30 @@ def _build_follow_up_payload(
 def retrieve_and_answer(
     question: str,
     history: Sequence[Dict[str, Any]] | None = None,
+    callback: Callback | None = None,
 ) -> Dict[str, Any]:
+    _emit(
+        callback,
+        type="status",
+        stage="start",
+        message="Received question.",
+        question=question,
+    )
     normalised_history = _normalise_history(history)
     standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
         question, normalised_history
     )
     search_question = standalone_question or question
+
+    _emit(
+        callback,
+        type="rewrite",
+        stage="rewrite",
+        message="Determined standalone question.",
+        standalone_question=search_question,
+        changed=rewrite_changed,
+        justification=rewrite_reason,
+    )
 
     vector_nodes = _retrieve_nodes(search_question)
     kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(search_question)
@@ -437,11 +469,30 @@ def retrieve_and_answer(
     context_preview = _format_context_preview(context_entries)
     context_sources = [entry.get("source", "unknown") for entry in context_entries]
 
+    _emit(
+        callback,
+        type="retrieval",
+        stage="retrieval",
+        message=f"Retrieved {len(context_entries)} context entries.",
+        context_preview=context_preview,
+        sources=context_sources,
+        context_stats=context_stats,
+    )
+
     graph_info: Dict[str, Any] = {}
     if kg_summary:
         graph_info["summary"] = kg_summary
     if kg_triplets:
         graph_info["triplets"] = kg_triplets
+
+    if graph_info:
+        _emit(
+            callback,
+            type="knowledge_graph",
+            stage="retrieval",
+            message="Merged knowledge-graph insights.",
+            knowledge_graph=graph_info,
+        )
 
     prompt_payload: Dict[str, Any] = {
         "question": question,
@@ -463,6 +514,12 @@ def retrieve_and_answer(
         f"Payload:\n{json.dumps(prompt_payload, ensure_ascii=False, indent=2)}\n\n"
         "Respond strictly with JSON using the instructed schema."
     )
+    _emit(
+        callback,
+        type="status",
+        stage="answer",
+        message="Generating grounded answer…",
+    )
     try:
         answer_json = ask_json(ANSWER_SYSTEM_PROMPT, answer_prompt)
     except Exception as exc:
@@ -471,6 +528,14 @@ def retrieve_and_answer(
             "confidence": 0.0,
             "missing_info": [f"LLM error: {exc}"],
         }
+
+    _emit(
+        callback,
+        type="answer",
+        stage="answer",
+        message="Answer model completed.",
+        answer=answer_json,
+    )
 
     completeness_payload = dict(prompt_payload)
     completeness_payload["proposed_answer"] = answer_json
@@ -481,6 +546,12 @@ def retrieve_and_answer(
         f"Payload:\n{json.dumps(completeness_payload, ensure_ascii=False, indent=2)}\n\n"
         "Respond strictly with JSON."
     )
+    _emit(
+        callback,
+        type="status",
+        stage="completeness",
+        message="Assessing completeness…",
+    )
     try:
         completeness_json = ask_json(COMPLETENESS_SYSTEM_PROMPT, completeness_prompt)
     except Exception as exc:
@@ -490,6 +561,14 @@ def retrieve_and_answer(
             "gaps": [f"LLM error: {exc}"],
             "enrichment_sources": [],
         }
+
+    _emit(
+        callback,
+        type="completeness",
+        stage="completeness",
+        message="Completeness check finished.",
+        completeness=completeness_json,
+    )
 
     follow_up: Dict[str, Any] | None = None
     if _should_generate_follow_up(answer_json, completeness_json):
@@ -505,6 +584,23 @@ def retrieve_and_answer(
             graph_info if graph_info else None,
         )
 
+    if follow_up:
+        _emit(
+            callback,
+            type="follow_up",
+            stage="follow_up",
+            message="Clarifying follow-up suggested.",
+            follow_up=follow_up,
+        )
+    else:
+        _emit(
+            callback,
+            type="follow_up",
+            stage="follow_up",
+            message="No follow-up questions required.",
+            follow_up={"should_ask": False},
+        )
+
     strategies = ["llamaindex_vector_search"]
     if kg_nodes or kg_summary or kg_triplets:
         strategies.append("knowledge_graph")
@@ -514,6 +610,13 @@ def retrieve_and_answer(
         rewrite_info = {"changed": rewrite_changed}
         if rewrite_reason:
             rewrite_info["justification"] = rewrite_reason
+
+    _emit(
+        callback,
+        type="status",
+        stage="final",
+        message="Assembling final response…",
+    )
 
     return {
         "question": question,

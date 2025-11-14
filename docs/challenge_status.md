@@ -12,7 +12,7 @@ This project targets **Challenge 2: AI-Powered Knowledge Base Search & Enrichmen
 | Enrichment suggestion | ✅ Implemented | `enrichment_sources` continue to recommend follow-up material when coverage is thin.|
 | Clarifying follow-ups | ✅ Implemented | The chat interface proposes targeted follow-up questions whenever answers are uncertain so the user can refine the request in-place.|
 | Conversation memory & rewriting | ✅ Implemented | Follow-up questions inherit context from prior turns; an LLM rewrite step turns elliptical prompts into standalone retrieval queries.|
-| Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI surfaces chat responses, upload/ingest/query status, and retrieved snippets.|
+| Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI now streams retrieval/LLM steps in real time via the `/api/query/stream` endpoint and surfaces retrieved snippets.|
 | Browser-based UI | ✅ Implemented | `python -m app.server` launches an end-to-end dashboard covering upload, ingestion, conversational querying, and document inventory.|
 | Auto-enrichment stretch goal | ⚪️ Not yet | Could be addressed by integrating a trusted web/search connector or calling internal APIs.|
 | User feedback loop stretch goal | ⚪️ Not yet | A rating mechanism (CLI flag or UI) could be added to capture answer quality and tune prompts.|

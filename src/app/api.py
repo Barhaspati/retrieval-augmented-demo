@@ -1,13 +1,15 @@
 """FastAPI application exposing the full knowledge base lifecycle."""
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
 from . import config
@@ -121,3 +123,58 @@ async def query_endpoint(payload: QueryRequest) -> QueryResult:
     except Exception as exc:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return QueryResult(**result_dict)
+
+
+@app.post("/api/query/stream")
+async def query_stream_endpoint(payload: QueryRequest) -> StreamingResponse:
+    """Stream progress updates and the final answer for a knowledge base query."""
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
+
+    def emit(event: Dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, dict(event))
+
+    async def run_pipeline() -> None:
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: retrieve_and_answer(payload.question, payload.history, emit),
+            )
+            await queue.put({"type": "final", "message": "Response ready.", "result": result})
+        except RuntimeError as exc:
+            await queue.put(
+                {
+                    "type": "error",
+                    "message": str(exc),
+                    "status": 400,
+                }
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            await queue.put(
+                {
+                    "type": "error",
+                    "message": str(exc),
+                    "status": 500,
+                }
+            )
+        finally:
+            await queue.put({"type": "end"})
+
+    asyncio.create_task(run_pipeline())
+
+    async def event_stream():  # type: ignore[no-untyped-def]
+        try:
+            while True:
+                event = await queue.get()
+                if event.get("type") == "end":
+                    break
+                yield (json.dumps(event) + "\n").encode("utf-8")
+        finally:
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:  # pragma: no cover - defensive cleanup
+                    break
+
+    return StreamingResponse(event_stream(), media_type="application/x-ndjson")

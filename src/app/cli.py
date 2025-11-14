@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import click
 
@@ -42,8 +42,15 @@ def ingest(path: Optional[str]) -> None:
 def query(question: str) -> None:
     """Query the knowledge base with QUESTION."""
     click.echo(click.style("Querying the knowledge base...", fg="cyan"))
+
+    def handle_event(event: Dict[str, Any]) -> None:
+        message = str(event.get("message") or event.get("type") or "Update")
+        stage = str(event.get("stage") or "").upper()
+        prefix = f"[{stage}] " if stage else ""
+        click.echo(click.style(f"{prefix}{message}", fg="cyan"))
+
     try:
-        result = retrieve_and_answer(question)
+        result = retrieve_and_answer(question, callback=handle_event)
     except Exception as exc:  # pragma: no cover - CLI robustness
         click.echo(click.style(f"Error while querying: {exc}", fg="red"), err=True)
         raise SystemExit(1) from exc

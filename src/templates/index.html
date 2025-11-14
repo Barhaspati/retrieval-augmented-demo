@@ -366,6 +366,7 @@
       const documentCount = document.getElementById("document-count");
       const sendButton = chatForm.querySelector('button[type="submit"]');
       const conversation = [];
+      const statusLines = [];
 
       function showStatus(element, message) {
         element.textContent = message;
@@ -375,6 +376,16 @@
       function hideStatus(element) {
         element.hidden = true;
         element.textContent = "";
+      }
+
+      function resetStatusLines() {
+        statusLines.length = 0;
+        hideStatus(chatStatus);
+      }
+
+      function appendStatusLine(text) {
+        statusLines.push(text);
+        showStatus(chatStatus, statusLines.join("\n"));
       }
 
       function formatBytes(bytes) {
@@ -430,7 +441,7 @@
         chatLog.innerHTML = "";
         followUpContainer.hidden = true;
         metadataPanel.hidden = true;
-        hideStatus(chatStatus);
+        resetStatusLines();
         appendMessage(
           "assistant",
           "Hi! Upload or ingest documents, then ask me anything about the knowledge base. I'll highlight gaps and suggest follow-ups when needed."
@@ -581,25 +592,120 @@
         appendMessage("user", message);
         chatInput.value = "";
         setChatDisabled(true);
-        showStatus(chatStatus, "Thinking…");
+        renderFollowUps(null);
+        resetStatusLines();
+        appendStatusLine("Connecting to the retrieval pipeline…");
 
         try {
-          const response = await fetch("/api/query", {
+          const response = await fetch("/api/query/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question: message, history: historyPayload }),
           });
-          const data = await response.json();
-          if (!response.ok) {
-            throw new Error(data.detail || "Query failed");
+          if (!response.ok || !response.body) {
+            let errorDetail = "Query failed";
+            try {
+              const payload = await response.json();
+              errorDetail = payload.detail || errorDetail;
+            } catch (parseError) {
+              // ignore parsing errors for non-JSON responses
+            }
+            throw new Error(errorDetail);
           }
 
-          hideStatus(chatStatus);
-          const assistantText = formatAssistantMessage(data);
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let finalResult = null;
+          let streamError = null;
+          let shouldStop = false;
+
+          const handleEvent = (event) => {
+            const type = event.type;
+            if (type === "error") {
+              streamError = new Error(event.message || "Query failed");
+              shouldStop = true;
+              return;
+            }
+
+            if (event.message) {
+              appendStatusLine(event.message);
+            }
+
+            switch (type) {
+              case "rewrite": {
+                if (event.changed && event.standalone_question) {
+                  appendStatusLine(`Standalone question: ${event.standalone_question}`);
+                }
+                if (!event.changed) {
+                  appendStatusLine("No rewrite needed.");
+                }
+                break;
+              }
+              case "retrieval": {
+                if (event.context_preview) {
+                  appendStatusLine("Context preview prepared.");
+                }
+                break;
+              }
+              case "knowledge_graph": {
+                break;
+              }
+              case "answer": {
+                break;
+              }
+              case "completeness": {
+                break;
+              }
+              case "follow_up": {
+                renderFollowUps(event.follow_up);
+                break;
+              }
+              case "final": {
+                finalResult = event.result;
+                shouldStop = true;
+                break;
+              }
+              default:
+                break;
+            }
+          };
+
+          while (!shouldStop) {
+            const { value, done } = await reader.read();
+            if (done) {
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            let newlineIndex = buffer.indexOf("\n");
+            while (!shouldStop && newlineIndex !== -1) {
+              const line = buffer.slice(0, newlineIndex).trim();
+              buffer = buffer.slice(newlineIndex + 1);
+              if (line) {
+                try {
+                  const event = JSON.parse(line);
+                  handleEvent(event);
+                } catch (parseError) {
+                  console.error("Failed to parse stream event", parseError, line);
+                }
+              }
+              newlineIndex = buffer.indexOf("\n");
+            }
+          }
+
+          if (streamError) {
+            throw streamError;
+          }
+
+          if (!finalResult) {
+            throw new Error("The server ended the stream without a result.");
+          }
+
+          const assistantText = formatAssistantMessage(finalResult);
           appendMessage("assistant", assistantText);
           conversation.push({ role: "assistant", content: assistantText });
-          renderFollowUps(data.follow_up);
-          metadataJson.textContent = JSON.stringify(data, null, 2);
+          renderFollowUps(finalResult.follow_up);
+          metadataJson.textContent = JSON.stringify(finalResult, null, 2);
           metadataPanel.hidden = false;
           metadataPanel.open = false;
         } catch (error) {
