@@ -776,6 +776,16 @@
           const assistantText = formatAssistantMessage(finalResult);
           appendMessage("assistant", assistantText);
           conversation.push({ role: "assistant", content: assistantText });
+          const systemMetadata = {
+            derivation_requested: Boolean(finalResult.derivation_requested),
+            follow_up_pending: Boolean(
+              finalResult.follow_up && finalResult.follow_up.should_ask
+            ),
+          };
+          conversation.push({
+            role: "system",
+            content: JSON.stringify(systemMetadata),
+          });
           renderFollowUps(finalResult.follow_up);
           metadataJson.textContent = JSON.stringify(finalResult, null, 2);
           metadataPanel.hidden = false;

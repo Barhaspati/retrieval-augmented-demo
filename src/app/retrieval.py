@@ -69,6 +69,24 @@ ANSWER_TEXT_EXCLUDE_KEYS = {
 }
 
 
+def _latest_system_metadata(history: Sequence[Dict[str, str]]) -> Dict[str, Any]:
+    """Return the most recent JSON metadata payload emitted via system messages."""
+
+    for item in reversed(history):
+        if item.get("role") != "system":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        try:
+            data = json.loads(content)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
 class ContextEntry(TypedDict, total=False):
     """Structured representation of a retrieved node excerpt."""
 
@@ -484,6 +502,11 @@ def _detect_reasoning_intent(
     if not history:
         return False
 
+    metadata = _latest_system_metadata(history)
+    follow_up_pending = bool(metadata.get("follow_up_pending"))
+    if not follow_up_pending:
+        return False
+
     recent_user_messages: List[str] = []
     for item in reversed(history):
         if item.get("role") != "user":
@@ -846,4 +869,5 @@ def retrieve_and_answer(
         "retrieval_strategy": " + ".join(strategies),
         "follow_up": follow_up,
         "rewrite": rewrite_info,
+        "derivation_requested": derivation_requested,
     }

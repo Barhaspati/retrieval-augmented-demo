@@ -59,6 +59,10 @@ class QueryResult(BaseModel):
         default=None,
         description="Optional follow-up question payload when clarification is recommended.",
     )
+    derivation_requested: Optional[bool] = Field(
+        default=None,
+        description="Indicates whether the pipeline treated the turn as a derivation/calculation request.",
+    )
 
 
 class IngestResponse(BaseModel):
