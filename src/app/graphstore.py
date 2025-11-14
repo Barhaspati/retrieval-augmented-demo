@@ -58,3 +58,20 @@ def load_knowledge_graph() -> KnowledgeGraphIndex:
             raise RuntimeError(
                 "No knowledge graph found. Run the ingestion pipeline to build it."
             ) from exc
+
+
+def upsert_knowledge_graph(documents: Sequence[Document]) -> KnowledgeGraphIndex:
+    """Add *documents* to the persisted knowledge graph, creating it if needed."""
+
+    docs = list(documents)
+    if not docs:
+        raise ValueError("No documents provided for knowledge graph upsert.")
+
+    try:
+        index = load_knowledge_graph()
+    except RuntimeError:
+        return create_knowledge_graph(docs)
+
+    index.insert(docs)
+    index.storage_context.persist(persist_dir=str(config.KG_PERSIST_DIR))
+    return index

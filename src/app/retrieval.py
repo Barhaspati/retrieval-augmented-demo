@@ -1,7 +1,10 @@
 """Retrieval and answer synthesis pipeline using LlamaIndex."""
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
+import math
 import re
 import statistics
 from typing import Any, Callable, Dict, Iterable, List, Sequence, Tuple, TypedDict
@@ -14,13 +17,108 @@ from .llm import (
     COMPLETENESS_SYSTEM_PROMPT,
     FOLLOWUP_SYSTEM_PROMPT,
     QUESTION_REWRITE_SYSTEM_PROMPT,
+    RESEARCH_PLANNER_SYSTEM_PROMPT,
 )
 from .llm import ask_json, configure_llamaindex
+from .enrichment import maybe_auto_enrich
+from .feedback import feedback_hint_for_question
 from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
 
 MAX_CONTEXT_ENTRIES = 6
 MAX_HISTORY_MESSAGES = 8
+
+REASONING_KEYWORDS = (
+    "derive",
+    "derivation",
+    "deduce",
+    "calculate",
+    "calculation",
+    "compute",
+    "determine",
+    "estimate",
+    "approximate",
+    "prove",
+    "show",
+    "work out",
+    "figure out",
+    "solve",
+)
+
+
+RESEARCH_KEYWORDS = (
+    "research",
+    "investigate",
+    "investigation",
+    "researcher",
+    "deep dive",
+    "deep-dive",
+    "use your mind",
+    "use your brain",
+    "think properly",
+    "think back",
+    "think deeply",
+    "heavy lifting",
+    "agent",
+    "reason through",
+    "study",
+)
+
+
+ANSWER_TEXT_KEYS = (
+    "answer",
+    "response",
+    "content",
+    "text",
+    "message",
+    "value",
+    "output",
+    "result",
+    "completion",
+)
+
+ANSWER_TEXT_EXCLUDE_KEYS = {
+    "question",
+    "standalone_question",
+    "history",
+    "history_text",
+    "conversation",
+    "context",
+    "context_preview",
+    "context_text",
+    "context_stats",
+    "follow_up",
+    "rewrite",
+    "sources",
+}
+
+
+RESEARCH_PLAN_KEYS = (
+    ("objectives", "Objectives"),
+    ("memory_highlights", "Memory highlights"),
+    ("evidence", "Evidence"),
+    ("insights", "Insights"),
+    ("gaps", "Gaps"),
+    ("next_steps", "Next steps"),
+)
+
+
+def _latest_system_metadata(history: Sequence[Dict[str, str]]) -> Dict[str, Any]:
+    """Return the most recent JSON metadata payload emitted via system messages."""
+
+    for item in reversed(history):
+        if item.get("role") != "system":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        try:
+            data = json.loads(content)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
 
 
 class ContextEntry(TypedDict, total=False):
@@ -30,6 +128,14 @@ class ContextEntry(TypedDict, total=False):
     score: float
     source: str
     excerpt: str
+
+
+METADATA_SYSTEM_KEYS = {
+    "derivation_requested",
+    "follow_up_pending",
+    "research_mode",
+    "research_plan_present",
+}
 
 
 Callback = Callable[[Dict[str, Any]], None]
@@ -79,6 +185,12 @@ def _is_low_value_text(text: str) -> bool:
         "no information",
         "not enough information",
         "insufficient information",
+        "impossible to determine",
+        "unable to determine",
+        "unable to fulfill",
+        "unable to fulfil",
+        "no available information",
+        "no available data",
     )
     return any(token in lowered for token in apology_tokens)
 
@@ -159,10 +271,11 @@ def _context_statistics(nodes: Sequence[NodeWithScore]) -> Dict[str, Any]:
     }
 
 
-def _retrieve_nodes(question: str) -> List[NodeWithScore]:
+def _retrieve_nodes(question: str, *, top_k: int = 4) -> List[NodeWithScore]:
     configure_llamaindex()
     index = load_index()
-    retriever: VectorIndexRetriever = index.as_retriever(similarity_top_k=4)
+    top_k = max(1, int(top_k or 4))
+    retriever: VectorIndexRetriever = index.as_retriever(similarity_top_k=top_k)
     return list(retriever.retrieve(question))
 
 
@@ -284,6 +397,132 @@ def _normalise_entries(entries: Sequence[ContextEntry]) -> List[ContextEntry]:
     return normalised
 
 
+def _coerce_answer_text(value: Any, _visited: set[int] | None = None) -> str:
+    """Convert loosely structured answer payloads to plain text."""
+
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="ignore")
+
+    if _visited is None:
+        _visited = set()
+
+    try:
+        identity = id(value)
+    except Exception:  # pragma: no cover - defensive fallback
+        identity = None
+    if identity is not None:
+        if identity in _visited:
+            return ""
+        _visited.add(identity)
+
+    if isinstance(value, dict):
+        for key in ANSWER_TEXT_KEYS:
+            if key in value:
+                text = _coerce_answer_text(value.get(key), _visited)
+                if text.strip():
+                    return text
+
+        pieces: List[str] = []
+        for key, item in value.items():
+            if key in ANSWER_TEXT_EXCLUDE_KEYS:
+                continue
+            text = _coerce_answer_text(item, _visited).strip()
+            if text:
+                pieces.append(text)
+        return " ".join(pieces).strip()
+
+    if isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray)):
+        pieces = []
+        for item in value:
+            text = _coerce_answer_text(item, _visited).strip()
+            if text:
+                pieces.append(text)
+        return " ".join(pieces).strip()
+
+    return str(value)
+
+
+def _strip_code_fences(text: str) -> str:
+    """Remove surrounding Markdown code fences from *text* when present."""
+
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+
+    lines = stripped.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def _normalise_answer_payload(raw: Any) -> Dict[str, Any]:
+    """Ensure the answer payload exposes the expected keys for downstream use."""
+
+    # Handle raw string payloads that may contain JSON fences or fragments.
+    if isinstance(raw, str):
+        cleaned = _strip_code_fences(raw)
+        if cleaned.startswith("{") and cleaned.endswith("}"):
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError:
+                pass
+            else:
+                return _normalise_answer_payload(parsed)
+        text = _strip_code_fences(_coerce_answer_text(cleaned))
+        return {
+            "answer": text or "unknown",
+            "confidence": 0.0,
+            "missing_info": [],
+        }
+
+    if not isinstance(raw, dict):
+        text = _strip_code_fences(_coerce_answer_text(raw))
+        return {
+            "answer": text or "unknown",
+            "confidence": 0.0,
+            "missing_info": [],
+        }
+
+    answer_text = _strip_code_fences(
+        _coerce_answer_text(raw.get("answer")) or _coerce_answer_text(raw)
+    )
+    if not answer_text:
+        answer_text = "unknown"
+
+    confidence_raw = raw.get("confidence")
+    try:
+        confidence = float(confidence_raw)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    if not math.isfinite(confidence):
+        confidence = 0.0
+    confidence = max(0.0, min(1.0, confidence))
+
+    missing_raw = raw.get("missing_info")
+    if isinstance(missing_raw, list):
+        missing = [
+            str(item).strip()
+            for item in missing_raw
+            if str(item).strip()
+        ]
+    elif missing_raw is None:
+        missing = []
+    else:
+        missing = [str(missing_raw).strip()]
+
+    return {
+        "answer": answer_text,
+        "confidence": confidence,
+        "missing_info": missing,
+    }
+
+
 def _should_generate_follow_up(answer_json: Dict[str, Any], completeness_json: Dict[str, Any]) -> bool:
     answer_text = str(answer_json.get("answer", "")).strip().lower()
     if not answer_text or answer_text in {"unknown", "n/a", "none"}:
@@ -326,6 +565,298 @@ def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[st
     return normalised
 
 
+def _is_metadata_message(message: Dict[str, str]) -> bool:
+    if message.get("role") != "system":
+        return False
+    content = message.get("content", "").strip()
+    if not content:
+        return False
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(key in data for key in METADATA_SYSTEM_KEYS)
+
+
+def _filter_prompt_history(history: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    filtered: List[Dict[str, str]] = []
+    for item in history:
+        if _is_metadata_message(item):
+            continue
+        filtered.append(item)
+    return filtered
+
+
+def _latest_user_message(history: Sequence[Dict[str, str]] | None) -> str | None:
+    if not history:
+        return None
+
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if content:
+            return content
+
+    return None
+
+
+def _tokenise(text: str) -> set[str]:
+    """Return a set of normalised word tokens used for overlap checks."""
+
+    tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return {token for token in tokens if len(token) > 2}
+
+
+def _question_answer_overlap(question: str, answer: str) -> float:
+    question_tokens = _tokenise(question)
+    answer_tokens = _tokenise(answer)
+    if not question_tokens or not answer_tokens:
+        return 0.0
+    return len(question_tokens & answer_tokens) / float(len(question_tokens))
+
+
+def _normalise_bias(value: Any) -> float:
+    try:
+        bias = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(bias):
+        return 0.0
+    return max(0.0, min(1.0, bias))
+
+
+def _bias_applies(question: str, bias: float) -> bool:
+    if bias <= 0.0:
+        return False
+    if bias >= 1.0:
+        return True
+    digest = hashlib.sha256(question.encode("utf-8")).digest()
+    value = int.from_bytes(digest[:8], "big") / float(1 << 64)
+    return value < bias
+
+
+def _adjust_completeness_for_echo(
+    question: str,
+    answer_text: str,
+    completeness_json: Dict[str, Any],
+) -> Tuple[Dict[str, Any], bool]:
+    """Downgrade completeness when the answer merely restates the question."""
+
+    cleaned_answer = answer_text.strip()
+    if not cleaned_answer:
+        return completeness_json, False
+
+    overlap = _question_answer_overlap(question, cleaned_answer)
+    if overlap < 0.65 or not _looks_like_question(cleaned_answer):
+        return completeness_json, False
+
+    updated = dict(completeness_json or {})
+    updated["completeness"] = "low"
+    gaps = list(updated.get("gaps") or [])
+    note = "The answer repeated the question without adding new information."
+    if note not in gaps:
+        gaps.append(note)
+    updated["gaps"] = gaps
+
+    suggestions_raw = updated.get("enrichment_sources")
+    if isinstance(suggestions_raw, list):
+        suggestions = list(suggestions_raw)
+    elif suggestions_raw:
+        suggestions = [str(suggestions_raw)]
+    else:
+        suggestions = []
+    updated["enrichment_sources"] = suggestions
+
+    return updated, True
+
+
+def _looks_like_question(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+
+    if stripped.endswith("?"):
+        return True
+
+    if len(stripped) >= 20:
+        return True
+
+    lowered = stripped.lower()
+    question_starters = (
+        "who",
+        "what",
+        "where",
+        "when",
+        "why",
+        "how",
+        "can",
+        "could",
+        "would",
+        "should",
+        "is",
+        "are",
+        "do",
+        "does",
+        "did",
+        "please",
+    )
+    return any(lowered.startswith(prefix) for prefix in question_starters)
+
+
+def _contains_reasoning_keyword(text: str) -> bool:
+    lowered = text.lower()
+    for keyword in REASONING_KEYWORDS:
+        if keyword in lowered:
+            return True
+    return False
+
+
+def _contains_research_keyword(text: str) -> bool:
+    lowered = text.lower()
+    for keyword in RESEARCH_KEYWORDS:
+        if keyword in lowered:
+            return True
+    return False
+
+
+def _detect_reasoning_intent(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> bool:
+    """Return True when the latest turn clearly asks for derivations/calculations."""
+
+    if _contains_reasoning_keyword(question):
+        return True
+
+    if not history:
+        return False
+
+    metadata = _latest_system_metadata(history)
+    follow_up_pending = bool(metadata.get("follow_up_pending"))
+    if not follow_up_pending:
+        return False
+
+    recent_user_messages: List[str] = []
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        recent_user_messages.append(content)
+        if len(recent_user_messages) >= 2:
+            break
+
+    for message in recent_user_messages:
+        if _contains_reasoning_keyword(message):
+            return True
+
+    return False
+
+
+def _detect_research_mode(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> bool:
+    """Return True when the user expects agent-like research synthesis."""
+
+    if _contains_research_keyword(question):
+        return True
+
+    metadata = _latest_system_metadata(history or [])
+    if metadata.get("research_mode"):
+        return True
+
+    if not history:
+        return False
+
+    recent_user_messages: List[str] = []
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        recent_user_messages.append(content)
+        if len(recent_user_messages) >= 3:
+            break
+
+    for message in recent_user_messages:
+        if _contains_research_keyword(message):
+            return True
+
+    return False
+
+
+def _normalise_research_plan(raw: Any) -> Dict[str, List[str]] | None:
+    if not isinstance(raw, dict):
+        return None
+
+    plan: Dict[str, List[str]] = {}
+
+    for key, _ in RESEARCH_PLAN_KEYS:
+        if key not in raw:
+            continue
+        value = raw.get(key)
+        items: List[str] = []
+        if isinstance(value, list):
+            for item in value:
+                text = re.sub(r"\s+", " ", str(item)).strip()
+                if text:
+                    items.append(text)
+        elif isinstance(value, dict):
+            for sub_key, sub_value in value.items():
+                combined = f"{sub_key}: {sub_value}"
+                text = re.sub(r"\s+", " ", combined).strip()
+                if text:
+                    items.append(text)
+        elif isinstance(value, str):
+            text = re.sub(r"\s+", " ", value).strip()
+            if text:
+                items.append(text)
+        if items:
+            plan[key] = items[:6]
+
+    return plan or None
+
+
+def _generate_research_plan(
+    question: str,
+    standalone_question: str,
+    context_entries: Sequence[ContextEntry],
+    context_text: str,
+    history_text: str,
+    graph_info: Dict[str, Any] | None,
+    history: Sequence[Dict[str, str]] | None,
+) -> Dict[str, List[str]] | None:
+    payload: Dict[str, Any] = {
+        "question": question,
+        "standalone_question": standalone_question,
+        "context": list(context_entries),
+        "context_text": context_text,
+        "history_text": history_text,
+        "conversation": list(history or []),
+    }
+    if graph_info:
+        payload["knowledge_graph"] = graph_info
+
+    prompt = (
+        "Synthesize a research plan that will help the assistant craft a thoughtful answer.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON following the instructed schema."
+    )
+
+    try:
+        plan_json = ask_json(RESEARCH_PLANNER_SYSTEM_PROMPT, prompt)
+    except Exception:
+        return None
+
+    return _normalise_research_plan(plan_json)
+
+
 def _rewrite_question(
     question: str,
     history: Sequence[Dict[str, str]] | None,
@@ -337,6 +868,8 @@ def _rewrite_question(
         "question": question,
         "history": list(history),
     }
+
+    previous_user_question = _latest_user_message(history)
 
     prompt = (
         "Rewrite the user's latest question so it can be answered without reading the previous conversation. "
@@ -351,11 +884,52 @@ def _rewrite_question(
         return question, False, None
 
     candidate = str(rewrite_json.get(
-        "rewritten_question", "")).strip() or question
+        "rewritten_question", "")).strip()
+    if not candidate:
+        candidate = question
     changed = bool(rewrite_json.get("changed", False))
     if not changed and candidate.lower() != question.lower():
         changed = True
     justification = str(rewrite_json.get("justification", "")).strip() or None
+
+    question_tokens = _tokenise(question)
+    candidate_tokens = _tokenise(candidate)
+    previous_tokens = _tokenise(previous_user_question) if previous_user_question else set()
+
+    overlap_ratio = 1.0
+    if question_tokens:
+        overlap_ratio = (
+            len(question_tokens & candidate_tokens) / float(len(question_tokens))
+            if candidate_tokens
+            else 0.0
+        )
+
+    if (
+        question_tokens
+        and overlap_ratio < 0.5
+        and candidate_tokens
+        and (not question_tokens & candidate_tokens)
+        and candidate_tokens.issubset(previous_tokens)
+    ):
+        candidate = question
+        changed = False
+        justification = (
+            justification
+            or "Fell back to the user's latest wording because the rewrite ignored new details."
+        )
+
+    if (
+        previous_user_question
+        and candidate.lower() == previous_user_question.lower()
+        and candidate.lower() != question.lower()
+        and _looks_like_question(question)
+    ):
+        candidate = question
+        changed = False
+        justification = (
+            justification
+            or "Treated the latest user turn as a new standalone question."
+        )
 
     return candidate, changed, justification
 
@@ -434,36 +1008,88 @@ def retrieve_and_answer(
     question: str,
     history: Sequence[Dict[str, Any]] | None = None,
     callback: Callback | None = None,
+    *,
+    _allow_auto_enrich: bool = True,
+    _emit_start: bool = True,
+    _extra_context: Sequence[ContextEntry] | None = None,
 ) -> Dict[str, Any]:
-    _emit(
-        callback,
-        type="status",
-        stage="start",
-        message="Received question.",
-        question=question,
-    )
+    if _emit_start:
+        _emit(
+            callback,
+            type="status",
+            stage="start",
+            message="Received question.",
+            question=question,
+        )
     normalised_history = _normalise_history(history)
+    prompt_history = _filter_prompt_history(normalised_history)
+    derivation_requested = _detect_reasoning_intent(
+        question, normalised_history)
+    research_mode = _detect_research_mode(question, normalised_history)
     standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
-        question, normalised_history
+        question, prompt_history
     )
     search_question = standalone_question or question
 
+    feedback_hint_raw = feedback_hint_for_question(search_question)
+    feedback_hint = copy.deepcopy(feedback_hint_raw) if feedback_hint_raw else None
+    vector_top_k = 4
+    applied_adjustments: List[str] = []
+    if feedback_hint:
+        adjustments = feedback_hint.get("adjustments") or {}
+        candidate_top_k = adjustments.get("vector_top_k")
+        try:
+            candidate_top_k_int = int(candidate_top_k)
+        except (TypeError, ValueError):
+            candidate_top_k_int = None
+        if candidate_top_k_int and candidate_top_k_int > vector_top_k:
+            vector_top_k = candidate_top_k_int
+            applied_adjustments.append(f"vector_top_k={vector_top_k}")
+
+        bias = _normalise_bias(adjustments.get("research_mode_bias"))
+        if adjustments.get("force_research_mode"):
+            if not research_mode:
+                applied_adjustments.append("research_mode=forced")
+            research_mode = True
+        elif bias > 0.0 and _bias_applies(search_question, bias):
+            if not research_mode:
+                applied_adjustments.append(f"research_mode_bias={bias:.2f}")
+            research_mode = True
+
+        if applied_adjustments:
+            feedback_hint.setdefault("applied", applied_adjustments)
+        _emit(
+            callback,
+            type="feedback",
+            stage="strategy",
+            message=f"Applied feedback-informed strategy adjustments. {feedback_hint}",
+            feedback_hint=feedback_hint,
+        )
+
+    rewrite_message = (
+        "Rewrote question for standalone retrieval"
+        if rewrite_changed
+        else "Standalone question unchanged"
+    )
     _emit(
         callback,
         type="rewrite",
         stage="rewrite",
-        message=f"Determined standalone question., {standalone_question}",
+        message=f"{rewrite_message}: {search_question}",
+        original_question=question,
         standalone_question=search_question,
         changed=rewrite_changed,
         justification=rewrite_reason,
     )
 
-    vector_nodes = _retrieve_nodes(search_question)
+    vector_nodes = _retrieve_nodes(search_question, top_k=vector_top_k)
     kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(search_question)
     combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
 
     context_entries = _build_context(combined_nodes)
     context_entries = list(context_entries[:MAX_CONTEXT_ENTRIES])
+    if _extra_context:
+        context_entries.extend(list(_extra_context))
 
     context_stats = _context_statistics(combined_nodes)
 
@@ -482,7 +1108,7 @@ def retrieve_and_answer(
 
     context_entries = _normalise_entries(context_entries)
     context_text = _format_context_text(context_entries)
-    history_text = _format_history_text(normalised_history)
+    history_text = _format_history_text(prompt_history)
     context_preview = _format_context_preview(context_entries)
     context_sources = [entry.get("source", "unknown")
                        for entry in context_entries]
@@ -519,17 +1145,73 @@ def retrieve_and_answer(
         "context_text": context_text,
         "context_preview": context_preview,
         "context_stats": context_stats,
-        "conversation": normalised_history,
+        "conversation": prompt_history,
         "history_text": history_text,
     }
+    if feedback_hint:
+        prompt_payload["feedback_hint"] = feedback_hint
+    if derivation_requested:
+        prompt_payload["derivation_requested"] = True
+        prompt_payload["reasoning_notes"] = (
+            "User explicitly asked for derivations/calculations. Combine context facts with cautious "
+            "domain knowledge or logical steps, explain the reasoning, and label any assumptions."
+        )
+    if research_mode:
+        prompt_payload["research_mode"] = True
     if graph_info:
         prompt_payload["knowledge_graph"] = graph_info
+
+    research_plan: Dict[str, List[str]] | None = None
+    if research_mode:
+        research_plan = _generate_research_plan(
+            question,
+            search_question,
+            context_entries,
+            context_text,
+            history_text,
+            graph_info,
+            prompt_history,
+        )
+        if research_plan:
+            prompt_payload["research_plan"] = research_plan
+            _emit(
+                callback,
+                type="status",
+                stage="research",
+                message="Research planner prepared investigation notes.",
+            )
+
+    hints: List[str] = []
+    if derivation_requested:
+        hints.append(
+            "The user expects you to perform step-by-step derivations or calculations when needed. "
+            "Use the payload as grounding, incorporate well-established domain knowledge sparingly, "
+            "and clearly mark assumptions beyond the retrieved snippets."
+        )
+    if research_mode:
+        hints.append(
+            "Operate in research mode: synthesize the retrieved context like an investigator, weave in "
+            "the research_plan objectives and evidence when provided, relate insights back to prior "
+            "conversation turns, and highlight remaining gaps with suggested follow-ups."
+        )
+    if feedback_hint:
+        hints.append(
+            feedback_hint.get(
+                "reason",
+                "Incorporate prior user feedback to refine this answer.",
+            )
+        )
+
+    reasoning_hint = ""
+    if hints:
+        reasoning_hint = "\n\n".join(hints) + "\n\n"
 
     answer_prompt = (
         "Use the JSON payload below, which contains the user's question, an optional standalone "
         "rewrite, retrieved context entries, and any knowledge-graph notes. Base your answer strictly "
         "on that information.\n\n"
         f"Payload:\n{json.dumps(prompt_payload, ensure_ascii=False, indent=2)}\n\n"
+        f"{reasoning_hint}"
         "Respond strictly with JSON using the instructed schema."
     )
     _emit(
@@ -546,6 +1228,8 @@ def retrieve_and_answer(
             "confidence": 0.0,
             "missing_info": [f"LLM error: {exc}"],
         }
+
+    answer_json = _normalise_answer_payload(answer_json)
 
     _emit(
         callback,
@@ -581,6 +1265,11 @@ def retrieve_and_answer(
             "enrichment_sources": [],
         }
 
+    completeness_json, downgraded = _adjust_completeness_for_echo(
+        search_question,
+        str(answer_json.get("answer", "")),
+        completeness_json,
+    )
     _emit(
         callback,
         type="completeness",
@@ -588,6 +1277,13 @@ def retrieve_and_answer(
         message=f"Completeness check finished. {completeness_json}",
         completeness=completeness_json,
     )
+    if downgraded:
+        _emit(
+            callback,
+            type="status",
+            stage="completeness",
+            message="Completeness downgraded because the answer restated the question.",
+        )
 
     follow_up: Dict[str, Any] | None = None
     if _should_generate_follow_up(answer_json, completeness_json):
@@ -596,7 +1292,7 @@ def retrieve_and_answer(
             answer_json,
             completeness_json,
             context_entries,
-            normalised_history,
+            prompt_history,
             search_question,
             context_text if context_text else None,
             history_text if history_text else None,
@@ -637,7 +1333,7 @@ def retrieve_and_answer(
         message="Assembling final response…",
     )
 
-    return {
+    result: Dict[str, Any] = {
         "question": question,
         "standalone_question": search_question,
         "answer": answer_json,
@@ -651,4 +1347,62 @@ def retrieve_and_answer(
         "retrieval_strategy": " + ".join(strategies),
         "follow_up": follow_up,
         "rewrite": rewrite_info,
+        "derivation_requested": derivation_requested,
+        "research_mode": research_mode,
+        "research_plan": research_plan,
     }
+    if feedback_hint:
+        result["feedback_hint"] = feedback_hint
+
+    auto_metadata: Dict[str, Any] | None = None
+    if _allow_auto_enrich:
+        def auto_emit(message: str) -> None:
+            _emit(
+                callback,
+                type="auto_enrich",
+                stage="auto_enrich",
+                message=message,
+            )
+
+        auto_metadata = maybe_auto_enrich(
+            question,
+            completeness_json,
+            emit=auto_emit,
+        )
+
+        if auto_metadata and auto_metadata.get("status") == "fetched":
+            summary_text = str(auto_metadata.get("summary") or "").strip()
+            if summary_text:
+                title = str(auto_metadata.get("title") or "").strip()
+                if title:
+                    summary_excerpt = f"{title}: {summary_text}"
+                else:
+                    summary_excerpt = summary_text
+                source_label = str(auto_metadata.get("source") or "auto_enrichment")
+                extra_entry = ContextEntry(
+                    rank=0,
+                    score=1.0,
+                    source=f"auto_enrich:{source_label}",
+                    excerpt=summary_excerpt,
+                )
+                _emit(
+                    callback,
+                    type="auto_enrich",
+                    stage="auto_enrich",
+                    message="Auto-enrichment summary ready. Re-running retrieval…",
+                )
+                refreshed = retrieve_and_answer(
+                    question,
+                    history,
+                    callback,
+                    _allow_auto_enrich=False,
+                    _emit_start=False,
+                    _extra_context=[extra_entry],
+                )
+                refreshed["auto_enrichment"] = auto_metadata
+                return refreshed
+
+    if auto_metadata:
+        result["auto_enrichment"] = auto_metadata
+
+    return result
