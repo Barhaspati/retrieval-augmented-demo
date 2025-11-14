@@ -117,3 +117,13 @@ README.md
 ```
 
 Vector store data persists under `storage/` while the knowledge graph lives under `storage/knowledge_graph/`; remove those folders to reset the knowledge base.
+
+
+
+## Trade Offs
+
+- Local vs Online : not as performant, however completely secure
+- Feedback loop : extra complexity
+- external sources : added however, not prompts unoptimized, adds tons of time.
+
+  Overall features are covered from all angles, but the application has became unoptimized and heavy, takes tons of time to pass even 1 query entirely through the pipeline
