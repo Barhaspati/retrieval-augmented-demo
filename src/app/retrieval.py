@@ -18,6 +18,7 @@ from .llm import (
     RESEARCH_PLANNER_SYSTEM_PROMPT,
 )
 from .llm import ask_json, configure_llamaindex
+from .enrichment import maybe_auto_enrich
 from .graphstore import load_knowledge_graph
 from .vectorstore import load_index
 
@@ -899,14 +900,18 @@ def retrieve_and_answer(
     question: str,
     history: Sequence[Dict[str, Any]] | None = None,
     callback: Callback | None = None,
+    *,
+    _allow_auto_enrich: bool = True,
+    _emit_start: bool = True,
 ) -> Dict[str, Any]:
-    _emit(
-        callback,
-        type="status",
-        stage="start",
-        message="Received question.",
-        question=question,
-    )
+    if _emit_start:
+        _emit(
+            callback,
+            type="status",
+            stage="start",
+            message="Received question.",
+            question=question,
+        )
     normalised_history = _normalise_history(history)
     prompt_history = _filter_prompt_history(normalised_history)
     derivation_requested = _detect_reasoning_intent(
@@ -1155,7 +1160,7 @@ def retrieve_and_answer(
         message="Assembling final response…",
     )
 
-    return {
+    result: Dict[str, Any] = {
         "question": question,
         "standalone_question": search_question,
         "answer": answer_json,
@@ -1173,3 +1178,41 @@ def retrieve_and_answer(
         "research_mode": research_mode,
         "research_plan": research_plan,
     }
+
+    auto_metadata: Dict[str, Any] | None = None
+    if _allow_auto_enrich:
+        def auto_emit(message: str) -> None:
+            _emit(
+                callback,
+                type="auto_enrich",
+                stage="auto_enrich",
+                message=message,
+            )
+
+        auto_metadata = maybe_auto_enrich(
+            question,
+            completeness_json,
+            emit=auto_emit,
+        )
+
+        if auto_metadata and auto_metadata.get("status") == "ingested":
+            _emit(
+                callback,
+                type="auto_enrich",
+                stage="auto_enrich",
+                message="Auto-enrichment succeeded. Re-running retrieval…",
+            )
+            refreshed = retrieve_and_answer(
+                question,
+                history,
+                callback,
+                _allow_auto_enrich=False,
+                _emit_start=False,
+            )
+            refreshed["auto_enrichment"] = auto_metadata
+            return refreshed
+
+    if auto_metadata:
+        result["auto_enrichment"] = auto_metadata
+
+    return result

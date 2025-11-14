@@ -8,8 +8,12 @@ import os
 BASE_DIR = Path(os.getenv("APP_BASE_DIR", Path(__file__).resolve().parent.parent))
 DATA_DIR = Path(os.getenv("APP_DATA_DIR", BASE_DIR / "data"))
 DOCUMENTS_DIR = Path(os.getenv("APP_DOCUMENTS_DIR", BASE_DIR / "documents"))
+AUTO_ENRICH_DIR = Path(
+    os.getenv("APP_AUTO_ENRICH_DIR", DOCUMENTS_DIR / "auto_enrichment")
+)
 PERSIST_DIR = Path(os.getenv("APP_PERSIST_DIR", BASE_DIR / "storage"))
 KG_PERSIST_DIR = Path(os.getenv("APP_KG_PERSIST_DIR", PERSIST_DIR / "knowledge_graph"))
+FEEDBACK_DIR = Path(os.getenv("APP_FEEDBACK_DIR", DATA_DIR / "feedback"))
 EMBEDDING_MODEL = os.getenv("APP_EMBEDDING_MODEL", "nomic-embed-text")
 CHUNK_SIZE = int(os.getenv("APP_CHUNK_SIZE", "800"))
 CHUNK_OVERLAP = int(os.getenv("APP_CHUNK_OVERLAP", "200"))
@@ -22,5 +26,12 @@ KG_INDEX_ID = os.getenv("APP_KG_INDEX_ID", "knowledge-graph")
 KG_MAX_TRIPLETS_PER_CHUNK = int(os.getenv("APP_KG_MAX_TRIPLETS_PER_CHUNK", "20"))
 
 
-for directory in (DATA_DIR, DOCUMENTS_DIR, PERSIST_DIR, KG_PERSIST_DIR):
+for directory in (
+    DATA_DIR,
+    DOCUMENTS_DIR,
+    AUTO_ENRICH_DIR,
+    FEEDBACK_DIR,
+    PERSIST_DIR,
+    KG_PERSIST_DIR,
+):
     directory.mkdir(parents=True, exist_ok=True)

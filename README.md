@@ -15,6 +15,8 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 9. **Status-rich UX**: CLI commands stream stage-by-stage progress, and the web console now displays real-time retrieval/LLM status updates alongside chat responses, follow-ups, and document inventory.
 10. **Configurable generation behaviour** exposes Ollama temperature controls (default `0.6`), letting you tune response creativity without touching the pipeline code.
 11. **Noise filtering for knowledge-graph outputs** drops empty graph summaries (e.g. "No.") before they reach the LLM, keeping answers anchored on actual document snippets.
+12. **Automatic enrichment retries** watch for low-completeness answers, fetch trusted summaries from the public web, persist them under `documents/auto_enrichment/`, and immediately re-run retrieval with the expanded knowledge base.
+13. **Built-in feedback loop** captures thumbs-up/down ratings (with optional notes) from the web console and records them under `data/feedback/events.jsonl` for downstream analysis.
 
 ## Setup
 
@@ -77,6 +79,8 @@ Visit <http://localhost:8000> to:
 - Upload documents (with optional auto-ingestion)
 - Trigger ingestion manually for any folder
 - Chat with the knowledge base in a multi-turn thread that remembers context, rewrites follow-ups, streams pipeline status updates, and surfaces clarifying suggestions inline
+- See when auto-enrichment is triggered, including the external source that was ingested before the answer was regenerated
+- Rate responses with thumbs-up/down controls and optional comments to build a feedback dataset
 - Inspect the latest structured response (answer JSON, completeness judgement, follow-up plan) alongside the current document inventory
 
 ### JSON & streaming API
@@ -87,6 +91,7 @@ All functionality is available programmatically via FastAPI:
 - `POST /api/ingest` – build/update the vector index and knowledge graph from stored documents.
 - `POST /api/query` – synchronous question answering that returns a `QueryResult` payload.
 - `POST /api/query/stream` – newline-delimited JSON stream that emits pipeline progress events (`status`, `retrieval`, `answer`, etc.) and finishes with the same `QueryResult` payload used elsewhere.
+- `POST /api/feedback` – store a thumbs-up/down rating (and optional notes) for a previously returned answer, enabling qualitative review loops.
 
 The streaming endpoint powers the browser chat experience and can be consumed with any HTTP client capable of parsing chunked NDJSON responses.
 

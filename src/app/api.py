@@ -13,10 +13,13 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
 from . import config
+from .feedback import record_feedback
 from .ingest import ingest_documents
 from .models import (
     DocumentInfo,
     DocumentListResponse,
+    FeedbackRequest,
+    FeedbackResponse,
     HealthResponse,
     IngestRequest,
     IngestResponse,
@@ -123,6 +126,25 @@ async def query_endpoint(payload: QueryRequest) -> QueryResult:
     except Exception as exc:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return QueryResult(**result_dict)
+
+
+@app.post("/api/feedback", response_model=FeedbackResponse)
+async def feedback_endpoint(payload: FeedbackRequest) -> FeedbackResponse:
+    """Record a thumbs-up or thumbs-down rating for an answer."""
+
+    try:
+        result = await run_in_threadpool(
+            record_feedback,
+            question=payload.question,
+            answer=payload.answer,
+            rating=payload.rating,
+            notes=payload.notes,
+            metadata=payload.metadata,
+        )
+    except Exception as exc:  # pragma: no cover - defensive persistence
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return FeedbackResponse(**result)
 
 
 @app.post("/api/query/stream")

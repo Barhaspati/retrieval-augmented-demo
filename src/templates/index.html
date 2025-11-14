@@ -206,6 +206,70 @@
         flex-direction: column;
         gap: 0.5rem;
       }
+      .feedback-panel {
+        background: #f8fafc;
+        border: 1px solid #dbeafe;
+        border-radius: 12px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+      .feedback-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        align-items: center;
+        font-weight: 600;
+        color: #0f172a;
+      }
+      .feedback-buttons {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+      .feedback-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        background: #e2e8f0;
+        color: #0f172a;
+        border: none;
+        border-radius: 999px;
+        padding: 0.45rem 1.1rem;
+        font-size: 0.95rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .feedback-button.up {
+        background: #bbf7d0;
+        color: #065f46;
+      }
+      .feedback-button.down {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .feedback-button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .feedback-notes label,
+      .feedback-panel label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        font-weight: 500;
+        color: #334155;
+      }
+      .feedback-panel textarea {
+        min-height: 70px;
+        resize: vertical;
+        border-radius: 8px;
+      }
+      .feedback-status {
+        font-size: 0.9rem;
+        color: #475569;
+      }
       .follow-up-buttons {
         display: flex;
         flex-wrap: wrap;
@@ -325,6 +389,20 @@
           </div>
         </form>
         <div id="chat-status" class="status" hidden></div>
+        <div id="feedback-panel" class="feedback-panel" hidden>
+          <div class="feedback-header">
+            <span>Was this answer helpful?</span>
+            <span id="feedback-status" class="feedback-status"></span>
+          </div>
+          <div class="feedback-buttons">
+            <button type="button" class="feedback-button up" data-rating="up">👍 Helpful</button>
+            <button type="button" class="feedback-button down" data-rating="down">👎 Needs work</button>
+          </div>
+          <label>
+            <span>Optional notes</span>
+            <textarea id="feedback-notes" placeholder="Tell us what worked or what to improve…"></textarea>
+          </label>
+        </div>
       </div>
       <details id="metadata-panel" class="metadata" hidden>
         <summary>Latest structured response</summary>
@@ -365,8 +443,14 @@
       const documentList = document.getElementById("document-list");
       const documentCount = document.getElementById("document-count");
       const sendButton = chatForm.querySelector('button[type="submit"]');
+      const feedbackPanel = document.getElementById("feedback-panel");
+      const feedbackStatus = document.getElementById("feedback-status");
+      const feedbackNotes = document.getElementById("feedback-notes");
+      const feedbackButtonsEls = feedbackPanel.querySelectorAll(".feedback-button");
       const conversation = [];
       const statusLines = [];
+      let lastResultPayload = null;
+      let feedbackSubmitting = false;
 
       function showStatus(element, message) {
         element.textContent = message;
@@ -386,6 +470,92 @@
       function appendStatusLine(text) {
         statusLines.push(text);
         showStatus(chatStatus, statusLines.join("\n"));
+      }
+
+      function resetFeedback() {
+        lastResultPayload = null;
+        feedbackSubmitting = false;
+        feedbackPanel.hidden = true;
+        feedbackStatus.textContent = "";
+        if (feedbackNotes) {
+          feedbackNotes.value = "";
+        }
+        feedbackButtonsEls.forEach((button) => {
+          button.disabled = false;
+        });
+      }
+
+      function showFeedback(result) {
+        if (!result) {
+          resetFeedback();
+          return;
+        }
+        lastResultPayload = result;
+        feedbackSubmitting = false;
+        feedbackPanel.hidden = false;
+        feedbackStatus.textContent = "";
+        feedbackButtonsEls.forEach((button) => {
+          button.disabled = false;
+        });
+      }
+
+      async function submitFeedback(rating) {
+        if (!lastResultPayload || feedbackSubmitting) {
+          return;
+        }
+        const trimmedRating = String(rating || "").trim();
+        if (!trimmedRating) {
+          return;
+        }
+        feedbackSubmitting = true;
+        feedbackButtonsEls.forEach((button) => {
+          button.disabled = true;
+        });
+        feedbackStatus.textContent = "Sending feedback…";
+
+        const notesValue = feedbackNotes ? feedbackNotes.value.trim() : "";
+        const primaryAnswer =
+          lastResultPayload.answer?.answer ?? coerceAnswerText(lastResultPayload.answer);
+        const normalizedAnswer =
+          primaryAnswer && String(primaryAnswer).trim()
+            ? String(primaryAnswer).trim()
+            : "unknown";
+        const payload = {
+          question: String(lastResultPayload.question ?? ""),
+          answer: normalizedAnswer,
+          rating: trimmedRating,
+          metadata: {
+            standalone_question: lastResultPayload.standalone_question ?? null,
+            retrieval_strategy: lastResultPayload.retrieval_strategy ?? null,
+            sources: Array.isArray(lastResultPayload.sources)
+              ? lastResultPayload.sources
+              : [],
+            auto_enrichment: lastResultPayload.auto_enrichment ?? null,
+          },
+        };
+        if (notesValue) {
+          payload.notes = notesValue;
+        }
+
+        try {
+          const response = await fetch("/api/feedback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.detail || "Feedback submission failed");
+          }
+          feedbackStatus.textContent = "Thanks for the feedback!";
+        } catch (error) {
+          console.error(error);
+          feedbackStatus.textContent = `Error: ${error.message}`;
+          feedbackButtonsEls.forEach((button) => {
+            button.disabled = false;
+          });
+          feedbackSubmitting = false;
+        }
       }
 
       function formatBytes(bytes) {
@@ -442,6 +612,7 @@
         followUpContainer.hidden = true;
         metadataPanel.hidden = true;
         resetStatusLines();
+        resetFeedback();
         appendMessage(
           "assistant",
           "Hi! Upload or ingest documents, then ask me anything about the knowledge base. I'll highlight gaps and suggest follow-ups when needed."
@@ -621,6 +792,33 @@
           sections.push(`Suggested enrichment:\n• ${enrichment.join("\n• ")}`);
         }
 
+        const autoInfo = data.auto_enrichment;
+        if (autoInfo && typeof autoInfo === "object") {
+          const statusText = String(autoInfo.status || "completed").trim();
+          let autoLine = "";
+          if (statusText === "ingested") {
+            const documentPath = autoInfo.document_path ? ` (${autoInfo.document_path})` : "";
+            autoLine = `Auto-enrichment added new context${documentPath}.`;
+            if (autoInfo.source_url) {
+              autoLine += ` Source: ${autoInfo.source_url}`;
+            }
+            if (Number.isFinite(Number(autoInfo.ingested_nodes))) {
+              autoLine += ` Rebuilt index with ${Number(autoInfo.ingested_nodes)} nodes.`;
+            }
+          } else if (statusText === "failed") {
+            const reason = autoInfo.reason ? ` (${autoInfo.reason})` : "";
+            autoLine = `Auto-enrichment attempt failed${reason}.`;
+            if (autoInfo.error) {
+              autoLine += ` ${autoInfo.error}`;
+            }
+          } else if (statusText && statusText !== "skipped") {
+            autoLine = `Auto-enrichment status: ${statusText}.`;
+          }
+          if (autoLine) {
+            sections.push(autoLine.trim());
+          }
+        }
+
         if (!sections.length) {
           sections.push("I wasn't able to produce an answer from the current knowledge base.");
         }
@@ -649,6 +847,13 @@
           followUpNote.textContent = followUp.justification;
         }
       }
+
+      feedbackButtonsEls.forEach((button) => {
+        button.addEventListener("click", async () => {
+          const rating = button.getAttribute("data-rating");
+          await submitFeedback(rating);
+        });
+      });
 
       uploadForm.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -721,6 +926,7 @@
         appendMessage("user", message);
         chatInput.value = "";
         setChatDisabled(true);
+        resetFeedback();
         renderFollowUps(null);
         resetStatusLines();
         appendStatusLine("Connecting to the retrieval pipeline…");
@@ -790,6 +996,9 @@
                 renderFollowUps(event.follow_up);
                 break;
               }
+              case "auto_enrich": {
+                break;
+              }
               case "final": {
                 finalResult = event.result;
                 shouldStop = true;
@@ -840,12 +1049,16 @@
             ),
             research_mode: Boolean(finalResult.research_mode),
             research_plan_present: Boolean(finalResult.research_plan),
+            auto_enriched:
+              Boolean(finalResult.auto_enrichment) &&
+              finalResult.auto_enrichment.status === "ingested",
           };
           conversation.push({
             role: "system",
             content: JSON.stringify(systemMetadata),
           });
           renderFollowUps(finalResult.follow_up);
+          showFeedback(finalResult);
           metadataJson.textContent = JSON.stringify(finalResult, null, 2);
           metadataPanel.hidden = false;
           metadataPanel.open = false;

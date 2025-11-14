@@ -14,11 +14,10 @@ This project targets **Challenge 2: AI-Powered Knowledge Base Search & Enrichmen
 | Conversation memory & rewriting | ✅ Implemented | Follow-up questions inherit context from prior turns; an LLM rewrite step turns elliptical prompts into standalone retrieval queries.|
 | Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI now streams retrieval/LLM steps in real time via the `/api/query/stream` endpoint and surfaces retrieved snippets.|
 | Browser-based UI | ✅ Implemented | `python -m app.server` launches an end-to-end dashboard covering upload, ingestion, conversational querying, and document inventory.|
-| Auto-enrichment stretch goal | ⚪️ Not yet | Could be addressed by integrating a trusted web/search connector or calling internal APIs.|
-| User feedback loop stretch goal | ⚪️ Not yet | A rating mechanism (CLI flag or UI) could be added to capture answer quality and tune prompts.|
+| Auto-enrichment stretch goal | ✅ Implemented | Low-completeness answers automatically trigger an external lookup, persist the fetched summary, and rebuild the index before re-answering.|
+| User feedback loop stretch goal | ✅ Implemented | The web console exposes thumbs-up/down controls with optional comments and stores ratings to `data/feedback/events.jsonl`.|
 
 ## Next Steps
-- Implement optional auto-enrichment by querying an external API when the completeness checker reports gaps.
 - Add tests for the LlamaIndex ingestion/retrieval wrappers using mocked Ollama responses.
 - Expand telemetry or logging around retrieval strategies to support observability in production environments.
-- Layer in feedback capture (thumbs-up/down) within the web UI to inform prompt tuning.
+- Surface analytics from stored feedback (e.g., export a dashboard or summary statistics) to prioritise prompt adjustments.
