@@ -70,7 +70,16 @@ def _is_low_value_text(text: str) -> bool:
     }
     if lowered in short_phrases:
         return True
-    apology_tokens = ("i am sorry", "sorry,", "cannot answer", "no relevant relationships")
+    apology_tokens = (
+        "i am sorry",
+        "sorry,",
+        "cannot answer",
+        "no relevant relationships",
+        "do not have any information",
+        "no information",
+        "not enough information",
+        "insufficient information",
+    )
     return any(token in lowered for token in apology_tokens)
 
 
@@ -252,6 +261,9 @@ def _query_knowledge_graph(question: str) -> Tuple[List[NodeWithScore], str | No
         if triplet not in seen:
             seen.add(triplet)
             unique_triplets.append(triplet)
+
+    if not nodes and not unique_triplets:
+        return [], None, []
 
     return nodes, summary, unique_triplets
 
