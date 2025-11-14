@@ -15,6 +15,7 @@ from .llm import (
     COMPLETENESS_SYSTEM_PROMPT,
     FOLLOWUP_SYSTEM_PROMPT,
     QUESTION_REWRITE_SYSTEM_PROMPT,
+    RESEARCH_PLANNER_SYSTEM_PROMPT,
 )
 from .llm import ask_json, configure_llamaindex
 from .graphstore import load_knowledge_graph
@@ -38,6 +39,25 @@ REASONING_KEYWORDS = (
     "work out",
     "figure out",
     "solve",
+)
+
+
+RESEARCH_KEYWORDS = (
+    "research",
+    "investigate",
+    "investigation",
+    "researcher",
+    "deep dive",
+    "deep-dive",
+    "use your mind",
+    "use your brain",
+    "think properly",
+    "think back",
+    "think deeply",
+    "heavy lifting",
+    "agent",
+    "reason through",
+    "study",
 )
 
 
@@ -67,6 +87,16 @@ ANSWER_TEXT_EXCLUDE_KEYS = {
     "rewrite",
     "sources",
 }
+
+
+RESEARCH_PLAN_KEYS = (
+    ("objectives", "Objectives"),
+    ("memory_highlights", "Memory highlights"),
+    ("evidence", "Evidence"),
+    ("insights", "Insights"),
+    ("gaps", "Gaps"),
+    ("next_steps", "Next steps"),
+)
 
 
 def _latest_system_metadata(history: Sequence[Dict[str, str]]) -> Dict[str, Any]:
@@ -490,6 +520,14 @@ def _contains_reasoning_keyword(text: str) -> bool:
     return False
 
 
+def _contains_research_keyword(text: str) -> bool:
+    lowered = text.lower()
+    for keyword in RESEARCH_KEYWORDS:
+        if keyword in lowered:
+            return True
+    return False
+
+
 def _detect_reasoning_intent(
     question: str,
     history: Sequence[Dict[str, str]] | None,
@@ -523,6 +561,106 @@ def _detect_reasoning_intent(
             return True
 
     return False
+
+
+def _detect_research_mode(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> bool:
+    """Return True when the user expects agent-like research synthesis."""
+
+    if _contains_research_keyword(question):
+        return True
+
+    metadata = _latest_system_metadata(history or [])
+    if metadata.get("research_mode"):
+        return True
+
+    if not history:
+        return False
+
+    recent_user_messages: List[str] = []
+    for item in reversed(history):
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", "").strip()
+        if not content:
+            continue
+        recent_user_messages.append(content)
+        if len(recent_user_messages) >= 3:
+            break
+
+    for message in recent_user_messages:
+        if _contains_research_keyword(message):
+            return True
+
+    return False
+
+
+def _normalise_research_plan(raw: Any) -> Dict[str, List[str]] | None:
+    if not isinstance(raw, dict):
+        return None
+
+    plan: Dict[str, List[str]] = {}
+
+    for key, _ in RESEARCH_PLAN_KEYS:
+        if key not in raw:
+            continue
+        value = raw.get(key)
+        items: List[str] = []
+        if isinstance(value, list):
+            for item in value:
+                text = re.sub(r"\s+", " ", str(item)).strip()
+                if text:
+                    items.append(text)
+        elif isinstance(value, dict):
+            for sub_key, sub_value in value.items():
+                combined = f"{sub_key}: {sub_value}"
+                text = re.sub(r"\s+", " ", combined).strip()
+                if text:
+                    items.append(text)
+        elif isinstance(value, str):
+            text = re.sub(r"\s+", " ", value).strip()
+            if text:
+                items.append(text)
+        if items:
+            plan[key] = items[:6]
+
+    return plan or None
+
+
+def _generate_research_plan(
+    question: str,
+    standalone_question: str,
+    context_entries: Sequence[ContextEntry],
+    context_text: str,
+    history_text: str,
+    graph_info: Dict[str, Any] | None,
+    history: Sequence[Dict[str, str]] | None,
+) -> Dict[str, List[str]] | None:
+    payload: Dict[str, Any] = {
+        "question": question,
+        "standalone_question": standalone_question,
+        "context": list(context_entries),
+        "context_text": context_text,
+        "history_text": history_text,
+        "conversation": list(history or []),
+    }
+    if graph_info:
+        payload["knowledge_graph"] = graph_info
+
+    prompt = (
+        "Synthesize a research plan that will help the assistant craft a thoughtful answer.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON following the instructed schema."
+    )
+
+    try:
+        plan_json = ask_json(RESEARCH_PLANNER_SYSTEM_PROMPT, prompt)
+    except Exception:
+        return None
+
+    return _normalise_research_plan(plan_json)
 
 
 def _rewrite_question(
@@ -644,6 +782,7 @@ def retrieve_and_answer(
     normalised_history = _normalise_history(history)
     derivation_requested = _detect_reasoning_intent(
         question, normalised_history)
+    research_mode = _detect_research_mode(question, normalised_history)
     standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
         question, normalised_history
     )
@@ -729,16 +868,48 @@ def retrieve_and_answer(
             "User explicitly asked for derivations/calculations. Combine context facts with cautious "
             "domain knowledge or logical steps, explain the reasoning, and label any assumptions."
         )
+    if research_mode:
+        prompt_payload["research_mode"] = True
     if graph_info:
         prompt_payload["knowledge_graph"] = graph_info
 
-    reasoning_hint = ""
+    research_plan: Dict[str, List[str]] | None = None
+    if research_mode:
+        research_plan = _generate_research_plan(
+            question,
+            search_question,
+            context_entries,
+            context_text,
+            history_text,
+            graph_info,
+            normalised_history,
+        )
+        if research_plan:
+            prompt_payload["research_plan"] = research_plan
+            _emit(
+                callback,
+                type="status",
+                stage="research",
+                message="Research planner prepared investigation notes.",
+            )
+
+    hints: List[str] = []
     if derivation_requested:
-        reasoning_hint = (
+        hints.append(
             "The user expects you to perform step-by-step derivations or calculations when needed. "
             "Use the payload as grounding, incorporate well-established domain knowledge sparingly, "
-            "and clearly mark assumptions beyond the retrieved snippets.\n\n"
+            "and clearly mark assumptions beyond the retrieved snippets."
         )
+    if research_mode:
+        hints.append(
+            "Operate in research mode: synthesize the retrieved context like an investigator, weave in "
+            "the research_plan objectives and evidence when provided, relate insights back to prior "
+            "conversation turns, and highlight remaining gaps with suggested follow-ups."
+        )
+
+    reasoning_hint = ""
+    if hints:
+        reasoning_hint = "\n\n".join(hints) + "\n\n"
 
     answer_prompt = (
         "Use the JSON payload below, which contains the user's question, an optional standalone "
@@ -870,4 +1041,6 @@ def retrieve_and_answer(
         "follow_up": follow_up,
         "rewrite": rewrite_info,
         "derivation_requested": derivation_requested,
+        "research_mode": research_mode,
+        "research_plan": research_plan,
     }

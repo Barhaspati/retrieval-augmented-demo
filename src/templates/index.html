@@ -524,6 +524,37 @@
           sections.push(`Interpreting your question as: ${standalone}`);
         }
 
+        const researchPlan =
+          data.research_plan && typeof data.research_plan === "object"
+            ? data.research_plan
+            : null;
+        if (researchPlan) {
+          const planSections = [];
+          const mappings = [
+            ["objectives", "Objectives"],
+            ["memory_highlights", "Memory highlights"],
+            ["evidence", "Evidence"],
+            ["insights", "Insights"],
+            ["gaps", "Gaps"],
+            ["next_steps", "Next steps"],
+          ];
+          mappings.forEach(([key, label]) => {
+            const values = Array.isArray(researchPlan[key]) ? researchPlan[key] : [];
+            if (!values.length) {
+              return;
+            }
+            const bulletList = values.map((item) => `  • ${item}`).join("\n");
+            planSections.push(`${label}:\n${bulletList}`);
+          });
+          if (planSections.length) {
+            sections.push(`Research planner notes:\n${planSections.join("\n")}`);
+          }
+        } else if (data.research_mode) {
+          sections.push(
+            "Research mode enabled: synthesizing findings from the knowledge base and recent conversation."
+          );
+        }
+
         const answerPayload = data.answer;
         const answerText = coerceAnswerText(answerPayload).trim();
         if (answerText) {
@@ -781,6 +812,8 @@
             follow_up_pending: Boolean(
               finalResult.follow_up && finalResult.follow_up.should_ask
             ),
+            research_mode: Boolean(finalResult.research_mode),
+            research_plan_present: Boolean(finalResult.research_plan),
           };
           conversation.push({
             role: "system",

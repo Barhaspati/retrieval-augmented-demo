@@ -63,6 +63,14 @@ class QueryResult(BaseModel):
         default=None,
         description="Indicates whether the pipeline treated the turn as a derivation/calculation request.",
     )
+    research_mode: Optional[bool] = Field(
+        default=None,
+        description="Signals that the pipeline enabled research mode for agent-style synthesis.",
+    )
+    research_plan: Optional[Dict[str, List[str]]] = Field(
+        default=None,
+        description="Structured research planner notes used to guide the final answer when research mode is active.",
+    )
 
 
 class IngestResponse(BaseModel):
