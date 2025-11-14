@@ -22,6 +22,7 @@ from .llm import (
     ANSWER_SYSTEM_PROMPT,
     COMPLETENESS_SYSTEM_PROMPT,
     FOLLOWUP_SYSTEM_PROMPT,
+    QUESTION_REWRITE_SYSTEM_PROMPT,
 )
 from .llm import ask_json, configure_llamaindex
 from .graphstore import load_knowledge_graph
@@ -29,6 +30,7 @@ from .vectorstore import load_index
 
 
 MAX_CONTEXT_ENTRIES = 6
+MAX_HISTORY_MESSAGES = 8
 
 
 class ContextEntry(TypedDict, total=False):
@@ -352,12 +354,16 @@ def _build_follow_up_payload(
     answer_json: Dict[str, Any],
     completeness_json: Dict[str, Any],
     knowledge_payload: Dict[str, Any] | None,
+    history: Sequence[Dict[str, str]] | None,
+    standalone_question: str,
 ) -> Dict[str, Any] | None:
     payload = {
         "question": question,
         "answer": answer_json,
         "completeness": completeness_json,
         "knowledge": knowledge_payload or {},
+        "history": list(history or []),
+        "standalone_question": standalone_question,
     }
     prompt = (
         "Decide whether a clarifying follow-up is needed using the payload below.\n\n"
@@ -405,13 +411,23 @@ def _build_follow_up_payload(
     }
 
 
-def retrieve_and_answer(question: str) -> Dict[str, Any]:
+def retrieve_and_answer(
+    question: str,
+    history: Sequence[Dict[str, Any]] | None = None,
+) -> Dict[str, Any]:
     """Run the retrieval pipeline and return structured outputs."""
-    requested_challenges = _requested_challenges(question)
 
-    vector_nodes = _retrieve_nodes(question)
+    normalised_history = _normalise_history(history)
+    standalone_question, rewrite_changed, rewrite_reason = _rewrite_question(
+        question, normalised_history
+    )
+    search_question = standalone_question or question
+
+    requested_challenges = _requested_challenges(search_question)
+
+    vector_nodes = _retrieve_nodes(search_question)
     kg_nodes, kg_summary, kg_triplets = _query_knowledge_graph(
-        question, requested_challenges
+        search_question, requested_challenges
     )
     combined_nodes = _dedupe_nodes(list(vector_nodes) + list(kg_nodes))
 
@@ -464,9 +480,11 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
 
     payload = {
         "question": question,
+        "standalone_question": search_question,
         "context": context_entries,
         "context_preview": context_preview,
         "knowledge": knowledge_payload,
+        "conversation": normalised_history,
     }
 
     answer_prompt = (
@@ -535,14 +553,28 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
 
     follow_up: Dict[str, Any] | None = None
     if _should_generate_follow_up(answer_json, completeness_json):
-        follow_up = _build_follow_up_payload(question, answer_json, completeness_json, knowledge_payload)
+        follow_up = _build_follow_up_payload(
+            question,
+            answer_json,
+            completeness_json,
+            knowledge_payload,
+            normalised_history,
+            search_question,
+        )
 
     strategies = ["llamaindex_vector_search"]
     if kg_nodes or kg_summary:
         strategies.append("knowledge_graph")
 
+    rewrite_info: Dict[str, Any] | None = None
+    if rewrite_changed or rewrite_reason:
+        rewrite_info = {"changed": rewrite_changed}
+        if rewrite_reason:
+            rewrite_info["justification"] = rewrite_reason
+
     return {
         "question": question,
+        "standalone_question": search_question,
         "answer": answer_json,
         "completeness": completeness_json,
         "sources": context_sources,
@@ -551,4 +583,76 @@ def retrieve_and_answer(question: str) -> Dict[str, Any]:
         "context_preview": context_preview,
         "retrieval_strategy": " + ".join(strategies),
         "follow_up": follow_up,
+        "rewrite": rewrite_info,
     }
+def _normalise_history(history: Sequence[Dict[str, Any]] | None) -> List[Dict[str, str]]:
+    """Return a trimmed, serialisable history suitable for prompting."""
+
+    if not history:
+        return []
+
+    allowed_roles = {"user", "assistant", "system"}
+    normalised: List[Dict[str, str]] = []
+
+    for item in history:
+        if item is None:
+            continue
+        if hasattr(item, "dict") and callable(getattr(item, "dict")):
+            data = item.dict()
+        elif isinstance(item, dict):
+            data = item
+        else:
+            continue
+
+        role = str(data.get("role", "")).strip().lower()
+        content = str(data.get("content", "")).strip()
+        if role not in allowed_roles or not content:
+            continue
+
+        normalised.append({"role": role, "content": content})
+
+    if len(normalised) > MAX_HISTORY_MESSAGES:
+        normalised = normalised[-MAX_HISTORY_MESSAGES:]
+
+    return normalised
+
+
+def _rewrite_question(
+    question: str,
+    history: Sequence[Dict[str, str]] | None,
+) -> Tuple[str, bool, str | None]:
+    """Rewrite *question* using conversational context when available."""
+
+    if not history:
+        return question, False, None
+
+    payload = {
+        "question": question,
+        "history": list(history),
+    }
+
+    prompt = (
+        "Rewrite the user's latest question so it can be answered without reading the"
+        " previous conversation. Preserve intent and important qualifiers."
+        " If no rewrite is needed, return the original question.\n\n"
+        f"Payload:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
+        "Respond strictly with JSON using the schema "
+        "{\"rewritten_question\": string, \"changed\": boolean, \"justification\": string}."
+    )
+
+    try:
+        rewrite_json = ask_json(QUESTION_REWRITE_SYSTEM_PROMPT, prompt)
+    except Exception:  # pragma: no cover - fall back to original question
+        return question, False, None
+
+    candidate = str(rewrite_json.get("rewritten_question", "")).strip()
+    if not candidate:
+        candidate = question
+
+    changed = bool(rewrite_json.get("changed", False))
+    if not changed and candidate.lower() != question.lower():
+        changed = True
+
+    justification = str(rewrite_json.get("justification", "")).strip() or None
+
+    return candidate, changed, justification

@@ -10,9 +10,9 @@ This project now uses **LlamaIndex** end-to-end for the retrieval-augmented ques
 4. **Knowledge graph reasoning** builds and persists a LlamaIndex `KnowledgeGraphIndex` alongside the vector store so the answerer can chain multi-hop facts and expose the supporting triplets to the LLM.
 5. **Structured JSON prompting** feeds the LLM a machine-readable payload of snippets to reduce hallucinations when comparing challenges, while noisy graph responses are filtered automatically.
 6. **Conversational follow-ups** trigger targeted clarifying questions whenever the answer is uncertain, helping users supply missing context for richer results.
-7. **Heuristic gap detection** augments the model by lowering confidence when requested topics are absent from the retrieved context.
-8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser UI for uploads, ingestion, and querying with follow-up recommendations surfaced inline.
-9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces upload/ingestion/query results, recommended follow-ups, and the current document inventory.
+7. **Conversation-aware rewriting** normalises elliptical follow-up questions into standalone prompts so retrieval stays grounded even during multi-turn chats.
+8. **Multi-channel access**: use the CLI, the FastAPI JSON endpoints, or the bundled browser chat UI for uploads, ingestion, and interactive querying with follow-up recommendations surfaced inline.
+9. **Status-rich UX**: CLI commands stream stage-by-stage progress, while the web console surfaces chat responses, upload/ingest/query status, recommended follow-ups, and the current document inventory.
 
 ## Setup
 
@@ -73,8 +73,8 @@ Visit <http://localhost:8000> to:
 
 - Upload documents (with optional auto-ingestion)
 - Trigger ingestion manually for any folder
-- Ask questions through the `/api/query` pipeline
-- Inspect the current document inventory and query responses
+- Chat with the knowledge base in a multi-turn thread that remembers context, rewrites follow-ups, and surfaces clarifying suggestions inline
+- Inspect the latest structured response (answer JSON, completeness judgement, follow-up plan) alongside the current document inventory
 
 ## Project Structure
 

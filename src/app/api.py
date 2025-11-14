@@ -111,7 +111,11 @@ async def ingest_endpoint(request: IngestRequest) -> IngestResponse:
 async def query_endpoint(payload: QueryRequest) -> QueryResult:
     """Run a knowledge base query and return the structured response."""
     try:
-        result_dict = await run_in_threadpool(retrieve_and_answer, payload.question)
+        result_dict = await run_in_threadpool(
+            retrieve_and_answer,
+            payload.question,
+            payload.history,
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover - defensive

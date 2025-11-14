@@ -1,15 +1,28 @@
 """Pydantic models shared across the application layers."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Literal
 
 from pydantic import BaseModel, Field
+
+
+class ChatMessage(BaseModel):
+    """A single conversational message exchanged with the assistant."""
+
+    role: Literal["user", "assistant", "system"] = Field(
+        ..., description="Speaker role following the OpenAI chat message schema.",
+    )
+    content: str = Field(..., min_length=1, description="Message contents in plain text.")
 
 
 class QueryRequest(BaseModel):
     """Incoming payload for question answering."""
 
     question: str = Field(..., min_length=3, description="Natural language question to ask the knowledge base.")
+    history: Optional[List[ChatMessage]] = Field(
+        default=None,
+        description="Optional list of prior conversation turns to preserve context across follow-ups.",
+    )
 
 
 class IngestRequest(BaseModel):
@@ -25,6 +38,10 @@ class QueryResult(BaseModel):
     """Structured response returned by the retrieval pipeline."""
 
     question: str
+    standalone_question: Optional[str] = Field(
+        default=None,
+        description="Standalone question interpreted from the conversation, if different from the original input.",
+    )
     answer: Dict[str, Any]
     completeness: Dict[str, Any]
     sources: List[str]
@@ -32,6 +49,10 @@ class QueryResult(BaseModel):
     context: Optional[List[Dict[str, Any]]] = None
     context_preview: Optional[str] = None
     retrieval_strategy: Optional[str] = None
+    rewrite: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Metadata about question rewriting, including whether a rewrite occurred and justification.",
+    )
     follow_up: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Optional follow-up question payload when clarification is recommended.",

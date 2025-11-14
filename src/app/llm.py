@@ -54,6 +54,22 @@ answer or fill the listed gaps. Generate concise, specific follow-up questions
 that reference the missing information. When no follow-up is necessary return
 false with an empty question list and a short justification."""
 
+QUESTION_REWRITE_SYSTEM_PROMPT = """You transform conversational user questions into standalone retrieval queries.
+Input: JSON with fields `question` (string) and `history` (array of chat messages
+with `role` and `content`). Messages are ordered chronologically. Your job is to
+resolve pronouns and shorthand using the history so the rewritten question can
+be understood without prior context.
+
+Respond with JSON of the form:
+{
+  "rewritten_question": string,  // standalone question for retrieval
+  "changed": boolean,            // true if you modified the text meaningfully
+  "justification": string        // short note explaining the rewrite decision
+}
+
+Keep domain terminology intact. If no rewrite is required, return the original
+question, set `changed` to false, and explain why in the justification."""
+
 
 @lru_cache(maxsize=1)
 def get_chat_model(model_name: str | None = None) -> Ollama:

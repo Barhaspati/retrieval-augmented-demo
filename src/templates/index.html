@@ -123,6 +123,132 @@
         gap: 0.5rem;
         font-weight: 500;
       }
+      .chat-window {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+      .chat-log {
+        background: #f8fafc;
+        border: 1px solid #dbeafe;
+        border-radius: 12px;
+        padding: 1rem;
+        max-height: 420px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+      .message {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        max-width: 80%;
+      }
+      .message.assistant {
+        align-self: flex-start;
+      }
+      .message.user {
+        align-self: flex-end;
+        text-align: right;
+      }
+      .message-role {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: #475569;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .message.user .message-role {
+        color: #1d4ed8;
+      }
+      .message-content {
+        background: #2563eb;
+        color: #ffffff;
+        padding: 0.75rem 1rem;
+        border-radius: 16px;
+        border-top-right-radius: 4px;
+        white-space: pre-wrap;
+        line-height: 1.4;
+      }
+      .message.assistant .message-content {
+        background: #e2e8f0;
+        color: #0f172a;
+        border-top-left-radius: 4px;
+        border-top-right-radius: 16px;
+      }
+      .chat-form {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+      .chat-form textarea {
+        min-height: 80px;
+      }
+      .chat-actions {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+      .chat-actions button.secondary {
+        background: #e2e8f0;
+        color: #1f2937;
+      }
+      .chat-actions button.secondary:hover {
+        background: #cbd5f5;
+      }
+      .follow-up {
+        background: #f8fafc;
+        border: 1px solid #dbeafe;
+        border-radius: 10px;
+        padding: 0.75rem 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      .follow-up-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      .follow-up-buttons button {
+        background: #1d4ed8;
+        color: #ffffff;
+        border: none;
+        border-radius: 999px;
+        padding: 0.35rem 0.9rem;
+        font-size: 0.9rem;
+        cursor: pointer;
+      }
+      .follow-up-buttons button:hover {
+        background: #1e40af;
+      }
+      .follow-up-note {
+        font-size: 0.85rem;
+        color: #475569;
+      }
+      .metadata {
+        margin-top: 1rem;
+      }
+      .metadata pre {
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 1rem;
+        border-radius: 10px;
+        overflow-x: auto;
+        font-size: 0.9rem;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
       @media (max-width: 720px) {
         body {
           padding: 1.5rem 1rem 3rem;
@@ -132,6 +258,9 @@
         }
         h1 {
           font-size: 1.6rem;
+        }
+        .message {
+          max-width: 100%;
         }
       }
     </style>
@@ -174,16 +303,33 @@
       <div id="ingest-status" class="status" hidden></div>
     </section>
 
-    <section id="query-section">
-      <h2>3. Ask a question</h2>
-      <form id="query-form">
-        <label>
-          <span>Natural language question</span>
-          <textarea name="question" placeholder="What does Challenge 2 require?"></textarea>
-        </label>
-        <button type="submit">Query knowledge base</button>
-      </form>
-      <div id="query-output" class="status" hidden></div>
+    <section id="chat-section">
+      <h2>3. Chat with the knowledge base</h2>
+      <div class="chat-window">
+        <div id="chat-log" class="chat-log"></div>
+        <div id="follow-up-container" class="follow-up" hidden>
+          <p class="follow-up-title">Need to clarify something? Try asking:</p>
+          <div id="follow-up-buttons" class="follow-up-buttons"></div>
+          <p id="follow-up-note" class="follow-up-note"></p>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <label class="visually-hidden" for="chat-input">Ask a question</label>
+          <textarea
+            id="chat-input"
+            name="question"
+            placeholder="Ask about Challenge 2's requirements or compare it with Challenge 1…"
+          ></textarea>
+          <div class="chat-actions">
+            <button type="submit">Send</button>
+            <button type="button" id="reset-chat" class="secondary">Reset chat</button>
+          </div>
+        </form>
+        <div id="chat-status" class="status" hidden></div>
+      </div>
+      <details id="metadata-panel" class="metadata" hidden>
+        <summary>Latest structured response</summary>
+        <pre id="metadata-json"></pre>
+      </details>
     </section>
 
     <section id="documents-section">
@@ -206,10 +352,20 @@
       const uploadStatus = document.getElementById("upload-status");
       const ingestForm = document.getElementById("ingest-form");
       const ingestStatus = document.getElementById("ingest-status");
-      const queryForm = document.getElementById("query-form");
-      const queryOutput = document.getElementById("query-output");
+      const chatLog = document.getElementById("chat-log");
+      const chatForm = document.getElementById("chat-form");
+      const chatInput = document.getElementById("chat-input");
+      const resetChatButton = document.getElementById("reset-chat");
+      const chatStatus = document.getElementById("chat-status");
+      const metadataPanel = document.getElementById("metadata-panel");
+      const metadataJson = document.getElementById("metadata-json");
+      const followUpContainer = document.getElementById("follow-up-container");
+      const followUpButtons = document.getElementById("follow-up-buttons");
+      const followUpNote = document.getElementById("follow-up-note");
       const documentList = document.getElementById("document-list");
       const documentCount = document.getElementById("document-count");
+      const sendButton = chatForm.querySelector('button[type="submit"]');
+      const conversation = [];
 
       function showStatus(element, message) {
         element.textContent = message;
@@ -251,6 +407,106 @@
             .join("\n");
         } catch (error) {
           console.error(error);
+        }
+      }
+
+      function appendMessage(role, text) {
+        const wrapper = document.createElement("div");
+        wrapper.className = `message ${role}`;
+        const label = document.createElement("span");
+        label.className = "message-role";
+        label.textContent = role === "user" ? "You" : "Assistant";
+        const bubble = document.createElement("div");
+        bubble.className = "message-content";
+        bubble.textContent = text;
+        wrapper.appendChild(label);
+        wrapper.appendChild(bubble);
+        chatLog.appendChild(wrapper);
+        chatLog.scrollTop = chatLog.scrollHeight;
+      }
+
+      function resetChat() {
+        conversation.length = 0;
+        chatLog.innerHTML = "";
+        followUpContainer.hidden = true;
+        metadataPanel.hidden = true;
+        hideStatus(chatStatus);
+        appendMessage(
+          "assistant",
+          "Hi! Upload or ingest documents, then ask me anything about the knowledge base. I'll highlight gaps and suggest follow-ups when needed."
+        );
+      }
+
+      function buildHistoryPayload() {
+        return conversation.map((message) => ({ role: message.role, content: message.content }));
+      }
+
+      function setChatDisabled(disabled) {
+        chatInput.disabled = disabled;
+        sendButton.disabled = disabled;
+      }
+
+      function formatAssistantMessage(data) {
+        const sections = [];
+        const originalQuestion = (data.question || "").trim();
+        const standalone = (data.standalone_question || "").trim();
+        if (standalone && standalone.toLowerCase() !== originalQuestion.toLowerCase()) {
+          sections.push(`Interpreting your question as: ${standalone}`);
+        }
+        const answerText = data.answer?.answer;
+        if (answerText) {
+          sections.push(String(answerText));
+        }
+        const missingInfo = Array.isArray(data.answer?.missing_info)
+          ? data.answer.missing_info.filter((item) => item)
+          : [];
+        if (missingInfo.length) {
+          sections.push(`Still missing:\n• ${missingInfo.join("\n• ")}`);
+        }
+        const completenessLevel = data.completeness?.completeness;
+        if (completenessLevel) {
+          const confidenceValue = data.completeness?.confidence;
+          const numericConfidence = Number(confidenceValue);
+          let confidenceText = "";
+          if (Number.isFinite(numericConfidence)) {
+            confidenceText = ` (confidence ${Math.round(numericConfidence * 100)}%)`;
+          } else if (typeof confidenceValue === "string" && confidenceValue.trim()) {
+            confidenceText = ` (${confidenceValue.trim()})`;
+          }
+          sections.push(`Completeness: ${completenessLevel}${confidenceText}`);
+        }
+        const enrichment = Array.isArray(data.completeness?.enrichment_sources)
+          ? data.completeness.enrichment_sources.filter((item) => item)
+          : [];
+        if (enrichment.length) {
+          sections.push(`Suggested enrichment:\n• ${enrichment.join("\n• ")}`);
+        }
+        if (!sections.length) {
+          sections.push("I wasn't able to produce an answer from the current knowledge base.");
+        }
+        return sections.join("\n\n");
+      }
+
+      function renderFollowUps(followUp) {
+        followUpButtons.innerHTML = "";
+        followUpNote.textContent = "";
+        if (!followUp || !followUp.should_ask || !Array.isArray(followUp.questions) || !followUp.questions.length) {
+          followUpContainer.hidden = true;
+          return;
+        }
+        followUpContainer.hidden = false;
+        followUp.questions.forEach((question) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = question;
+          button.addEventListener("click", () => {
+            chatInput.value = question;
+            chatInput.focus();
+          });
+          followUpButtons.appendChild(button);
+        });
+        if (followUp.justification) {
+          followUpNote.textContent = followUp.justification;
         }
       }
 
@@ -310,40 +566,56 @@
         }
       });
 
-      queryForm.addEventListener("submit", async (event) => {
+      chatForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-        hideStatus(queryOutput);
-        const formData = new FormData(queryForm);
-        const question = (formData.get("question") || "").trim();
-        if (!question) {
-          showStatus(queryOutput, "Please enter a question to query the knowledge base.");
+        hideStatus(chatStatus);
+        const message = chatInput.value.trim();
+        if (!message) {
+          showStatus(chatStatus, "Please enter a message before sending.");
           return;
         }
-        showStatus(queryOutput, "Retrieving answer…");
+
+        const historyPayload = buildHistoryPayload();
+        const userMessage = { role: "user", content: message };
+        conversation.push(userMessage);
+        appendMessage("user", message);
+        chatInput.value = "";
+        setChatDisabled(true);
+        showStatus(chatStatus, "Thinking…");
+
         try {
           const response = await fetch("/api/query", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ question }),
+            body: JSON.stringify({ question: message, history: historyPayload }),
           });
           const data = await response.json();
           if (!response.ok) {
             throw new Error(data.detail || "Query failed");
           }
-          let formatted = JSON.stringify(data, null, 2);
-          const followUp = data.follow_up;
-          if (followUp?.should_ask && Array.isArray(followUp.questions) && followUp.questions.length) {
-            const questions = followUp.questions.map((q) => `- ${q}`).join("\n");
-            const reason = followUp.justification ? `\nReason: ${followUp.justification}` : "";
-            formatted = `Recommended follow-up questions:\n${questions}${reason}\n\n${formatted}`;
-          }
-          showStatus(queryOutput, formatted);
+
+          hideStatus(chatStatus);
+          const assistantText = formatAssistantMessage(data);
+          appendMessage("assistant", assistantText);
+          conversation.push({ role: "assistant", content: assistantText });
+          renderFollowUps(data.follow_up);
+          metadataJson.textContent = JSON.stringify(data, null, 2);
+          metadataPanel.hidden = false;
+          metadataPanel.open = false;
         } catch (error) {
           console.error(error);
-          showStatus(queryOutput, `Query error: ${error.message}`);
+          showStatus(chatStatus, `Query error: ${error.message}`);
+        } finally {
+          setChatDisabled(false);
         }
       });
 
+      resetChatButton.addEventListener("click", () => {
+        resetChat();
+        chatInput.focus();
+      });
+
+      resetChat();
       refreshDocuments();
     </script>
   </body>

@@ -51,6 +51,19 @@ def query(question: str) -> None:
     click.echo(click.style("Question:", bold=True))
     click.echo(result["question"])
 
+    standalone = result.get("standalone_question")
+    if standalone and standalone.strip() and standalone.strip().lower() != question.strip().lower():
+        click.echo()
+        click.echo(click.style("Interpreted question:", bold=True))
+        click.echo(standalone)
+
+    rewrite = result.get("rewrite") or {}
+    justification = rewrite.get("justification") if isinstance(rewrite, dict) else None
+    if justification:
+        click.echo()
+        click.echo(click.style("Rewrite rationale:", bold=True))
+        click.echo(justification)
+
     click.echo()
     click.echo(click.style("Retrieved sources:", bold=True))
     for idx, source in enumerate(result["sources"], start=1):
