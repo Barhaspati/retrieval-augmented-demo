@@ -185,6 +185,12 @@ def _is_low_value_text(text: str) -> bool:
         "no information",
         "not enough information",
         "insufficient information",
+        "impossible to determine",
+        "unable to determine",
+        "unable to fulfill",
+        "unable to fulfil",
+        "no available information",
+        "no available data",
     )
     return any(token in lowered for token in apology_tokens)
 
@@ -662,9 +668,6 @@ def _adjust_completeness_for_echo(
         suggestions = [str(suggestions_raw)]
     else:
         suggestions = []
-    enrichment_note = "Authoritative references covering the topic in more depth"
-    if enrichment_note not in suggestions:
-        suggestions.append(enrichment_note)
     updated["enrichment_sources"] = suggestions
 
     return updated, True

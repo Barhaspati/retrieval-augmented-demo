@@ -13,6 +13,30 @@ from . import config
 
 _REQUEST_HEADERS = {"User-Agent": config.AUTO_ENRICH_USER_AGENT}
 
+_GENERIC_SUGGESTIONS = {
+    "authoritative references covering the topic in more depth",
+    "search engine results",
+    "could you clarify",
+}
+
+
+def _tokenise(text: str) -> set[str]:
+    tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return {token for token in tokens if len(token) > 2}
+
+
+def _has_overlap(*texts: str) -> bool:
+    cleaned_sets = [_tokenise(text) for text in texts if text]
+    cleaned_sets = [tokens for tokens in cleaned_sets if tokens]
+    if len(cleaned_sets) < 2:
+        return False
+    intersection = cleaned_sets[0]
+    for token_set in cleaned_sets[1:]:
+        intersection = intersection & token_set
+        if not intersection:
+            return False
+    return bool(intersection)
+
 
 @dataclass
 class AutoEnrichmentResult:
@@ -50,9 +74,18 @@ def _candidate_queries(question: str, suggestions: Iterable[str]) -> List[str]:
         cleaned = re.sub(r"\s+", " ", value).strip()
         if not cleaned:
             return
-        if cleaned.lower() in seen:
+        lowered = cleaned.lower()
+        if lowered in seen:
             return
-        seen.add(cleaned.lower())
+        if len(cleaned) > 120:
+            return
+        if not re.search(r"[a-z]", cleaned, re.IGNORECASE):
+            return
+        if lowered in _GENERIC_SUGGESTIONS:
+            return
+        if lowered.startswith("llm error"):
+            return
+        seen.add(lowered)
         candidates.append(cleaned)
 
     for suggestion in suggestions:
@@ -238,6 +271,15 @@ def auto_enrich(
         summary_text = (payload.get("text") or "").strip()
         if not summary_text:
             notify("No enrichment summary found.")
+            continue
+
+        title = (payload.get("title") or "").strip().lower()
+        if title == "wikipedia" or summary_text.lower().startswith("wikipedia is a free online encyclopedia"):
+            notify("Auto-enrichment summary was generic; skipping.")
+            continue
+
+        if not _has_overlap(question, candidate, summary_text):
+            notify("Auto-enrichment summary appeared unrelated; skipping.")
             continue
 
         notify(
