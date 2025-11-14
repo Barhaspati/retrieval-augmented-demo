@@ -796,14 +796,19 @@
         if (autoInfo && typeof autoInfo === "object") {
           const statusText = String(autoInfo.status || "completed").trim();
           let autoLine = "";
-          if (statusText === "ingested") {
-            const documentPath = autoInfo.document_path ? ` (${autoInfo.document_path})` : "";
-            autoLine = `Auto-enrichment added new context${documentPath}.`;
+          if (statusText === "fetched") {
+            const sourceName = autoInfo.source ? String(autoInfo.source).trim() : "external";
+            autoLine = `Auto-enrichment pulled a ${sourceName} summary.`;
             if (autoInfo.source_url) {
               autoLine += ` Source: ${autoInfo.source_url}`;
             }
-            if (Number.isFinite(Number(autoInfo.ingested_nodes))) {
-              autoLine += ` Rebuilt index with ${Number(autoInfo.ingested_nodes)} nodes.`;
+            const summary = typeof autoInfo.summary === "string" ? autoInfo.summary.trim() : "";
+            const title = typeof autoInfo.title === "string" ? autoInfo.title.trim() : "";
+            if (summary) {
+              const summaryBlock = title ? `${title}: ${summary}` : summary;
+              sections.push(autoLine.trim());
+              sections.push(`Enrichment summary:\n${summaryBlock}`);
+              autoLine = "";
             }
           } else if (statusText === "failed") {
             const reason = autoInfo.reason ? ` (${autoInfo.reason})` : "";

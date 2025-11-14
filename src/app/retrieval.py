@@ -940,6 +940,7 @@ def retrieve_and_answer(
     *,
     _allow_auto_enrich: bool = True,
     _emit_start: bool = True,
+    _extra_context: Sequence[ContextEntry] | None = None,
 ) -> Dict[str, Any]:
     if _emit_start:
         _emit(
@@ -1002,6 +1003,8 @@ def retrieve_and_answer(
 
     context_entries = _build_context(combined_nodes)
     context_entries = list(context_entries[:MAX_CONTEXT_ENTRIES])
+    if _extra_context:
+        context_entries.extend(list(_extra_context))
 
     context_stats = _context_statistics(combined_nodes)
 
@@ -1270,22 +1273,37 @@ def retrieve_and_answer(
             emit=auto_emit,
         )
 
-        if auto_metadata and auto_metadata.get("status") == "ingested":
-            _emit(
-                callback,
-                type="auto_enrich",
-                stage="auto_enrich",
-                message="Auto-enrichment succeeded. Re-running retrieval…",
-            )
-            refreshed = retrieve_and_answer(
-                question,
-                history,
-                callback,
-                _allow_auto_enrich=False,
-                _emit_start=False,
-            )
-            refreshed["auto_enrichment"] = auto_metadata
-            return refreshed
+        if auto_metadata and auto_metadata.get("status") == "fetched":
+            summary_text = str(auto_metadata.get("summary") or "").strip()
+            if summary_text:
+                title = str(auto_metadata.get("title") or "").strip()
+                if title:
+                    summary_excerpt = f"{title}: {summary_text}"
+                else:
+                    summary_excerpt = summary_text
+                source_label = str(auto_metadata.get("source") or "auto_enrichment")
+                extra_entry = ContextEntry(
+                    rank=0,
+                    score=1.0,
+                    source=f"auto_enrich:{source_label}",
+                    excerpt=summary_excerpt,
+                )
+                _emit(
+                    callback,
+                    type="auto_enrich",
+                    stage="auto_enrich",
+                    message="Auto-enrichment summary ready. Re-running retrieval…",
+                )
+                refreshed = retrieve_and_answer(
+                    question,
+                    history,
+                    callback,
+                    _allow_auto_enrich=False,
+                    _emit_start=False,
+                    _extra_context=[extra_entry],
+                )
+                refreshed["auto_enrichment"] = auto_metadata
+                return refreshed
 
     if auto_metadata:
         result["auto_enrichment"] = auto_metadata

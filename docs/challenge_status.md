@@ -14,7 +14,7 @@ This project targets **Challenge 2: AI-Powered Knowledge Base Search & Enrichmen
 | Conversation memory & rewriting | ✅ Implemented | Follow-up questions inherit context from prior turns; an LLM rewrite step turns elliptical prompts into standalone retrieval queries.|
 | Progress visibility | ✅ Implemented | CLI emits ingestion stages; the web UI now streams retrieval/LLM steps in real time via the `/api/query/stream` endpoint and surfaces retrieved snippets.|
 | Browser-based UI | ✅ Implemented | `python -m app.server` launches an end-to-end dashboard covering upload, ingestion, conversational querying, and document inventory.|
-| Auto-enrichment stretch goal | ✅ Implemented | Low-completeness answers automatically trigger an external lookup, persist the fetched summary, and append it to the index before re-answering—no full rebuild required.|
+| Auto-enrichment stretch goal | ✅ Implemented | Low-completeness answers automatically trigger an external lookup, grab a lightweight summary, and feed it directly into a regenerated answer without rebuilding the index.|
 | User feedback loop stretch goal | ✅ Implemented | The web console captures thumbs-up/down feedback, persists it to `data/feedback/events.jsonl`, and the retrieval pipeline now boosts context depth for questions that previously received negative ratings.|
 
 ## Next Steps

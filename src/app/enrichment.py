@@ -1,18 +1,14 @@
 """Auto-enrichment helpers used when the completeness judge flags gaps."""
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 from urllib.parse import quote, unquote, urlparse
 
 import requests
 
 from . import config
-from .ingest import ingest_documents
 
 
 _REQUEST_HEADERS = {"User-Agent": config.AUTO_ENRICH_USER_AGENT}
@@ -24,9 +20,10 @@ class AutoEnrichmentResult:
 
     status: str
     query: Optional[str] = None
+    source: Optional[str] = None
     source_url: Optional[str] = None
-    document_path: Optional[str] = None
-    ingested_nodes: int = 0
+    title: Optional[str] = None
+    summary: Optional[str] = None
     reason: Optional[str] = None
     error: Optional[str] = None
 
@@ -34,21 +31,16 @@ class AutoEnrichmentResult:
         payload = {
             "status": self.status,
             "query": self.query,
+            "source": self.source,
             "source_url": self.source_url,
-            "document_path": self.document_path,
-            "ingested_nodes": self.ingested_nodes,
+            "title": self.title,
+            "summary": self.summary,
         }
         if self.reason:
             payload["reason"] = self.reason
         if self.error:
             payload["error"] = self.error
         return payload
-
-
-def _slugify(text: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return slug or "auto-enrichment"
-
 
 def _candidate_queries(question: str, suggestions: Iterable[str]) -> List[str]:
     seen: set[str] = set()
@@ -204,30 +196,6 @@ def _extract_wikipedia_title(url: str) -> Optional[str]:
     return title.strip() or None
 
 
-def _write_enrichment_document(query: str, payload: Dict[str, str]) -> Path:
-    timestamp = datetime.now(timezone.utc).isoformat()
-    slug = _slugify(query)
-    digest = hashlib.sha1(query.encode("utf-8")).hexdigest()[:8]
-    file_name = f"{slug}-{digest}.md"
-    target_dir = config.AUTO_ENRICH_DIR
-    target_dir.mkdir(parents=True, exist_ok=True)
-    file_path = target_dir / file_name
-    if file_path.exists():
-        return file_path
-
-    sections = [
-        f"# Auto-enrichment for \"{payload.get('title') or query}\"",
-        "",
-        f"- Query: {query}",
-        f"- Source: {payload.get('url', 'unknown')}",
-        f"- Retrieved: {timestamp}",
-        "",
-        payload.get("text", "No summary available."),
-    ]
-    file_path.write_text("\n".join(sections), encoding="utf-8")
-    return file_path
-
-
 def auto_enrich(
     question: str,
     suggestions: Iterable[str],
@@ -249,15 +217,15 @@ def auto_enrich(
     for candidate in candidates:
         notify(f"Searching external sources for '{candidate}'…")
         try:
-            payload = _fetch_wikipedia_summary(candidate, request_timeout)
+            payload = _fetch_duckduckgo_summary(candidate, request_timeout)
             if payload is None:
-                payload = _fetch_duckduckgo_summary(candidate, request_timeout)
-                if payload is not None:
-                    wiki_title = _extract_wikipedia_title(payload.get("url", ""))
-                    if wiki_title:
-                        wiki_payload = _fetch_wikipedia_summary(wiki_title, request_timeout)
-                        if wiki_payload is not None:
-                            payload = wiki_payload
+                payload = _fetch_wikipedia_summary(candidate, request_timeout)
+            if payload is not None and payload.get("source") == "duckduckgo":
+                wiki_title = _extract_wikipedia_title(payload.get("url", ""))
+                if wiki_title:
+                    wiki_payload = _fetch_wikipedia_summary(wiki_title, request_timeout)
+                    if wiki_payload is not None:
+                        payload = wiki_payload
         except requests.RequestException as exc:  # pragma: no cover - network variability
             last_error = str(exc)
             notify(f"Auto-enrichment fetch failed: {exc}")
@@ -267,45 +235,23 @@ def auto_enrich(
             notify("No enrichment summary found.")
             continue
 
-        document_path = _write_enrichment_document(candidate, payload)
-        if not document_path.exists():
+        summary_text = (payload.get("text") or "").strip()
+        if not summary_text:
+            notify("No enrichment summary found.")
             continue
 
-        notify(f"Wrote auto-enrichment note to {document_path}.")
-
-        def ingestion_status(message: str) -> None:
-            notify(message)
-
-        try:
-            relative_path = str(document_path.relative_to(config.BASE_DIR))
-        except ValueError:  # pragma: no cover - fallback path resolution
-            relative_path = str(document_path)
-
-        try:
-            ingested_nodes = ingest_documents(
-                str(document_path),
-                status_callback=ingestion_status,
-            )
-        except Exception as exc:  # pragma: no cover - ingestion failure
-            return AutoEnrichmentResult(
-                status="failed",
-                query=candidate,
-                source_url=payload.get("url"),
-                document_path=relative_path,
-                reason="ingestion-error",
-                error=str(exc),
-            )
-
         notify(
-            f"Updated index with {ingested_nodes} nodes including enrichment document."
+            "Fetched auto-enrichment summary from "
+            f"{payload.get('source', 'external')}"
         )
 
         return AutoEnrichmentResult(
-            status="ingested",
+            status="fetched",
             query=candidate,
+            source=payload.get("source"),
             source_url=payload.get("url"),
-            document_path=relative_path,
-            ingested_nodes=ingested_nodes,
+            title=payload.get("title"),
+            summary=summary_text,
         )
 
     return AutoEnrichmentResult(
