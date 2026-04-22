@@ -1,5 +1,5 @@
 click==8.1.7
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 ollama==0.1.7
 llama-index==0.10.55
 llama-index-llms-ollama==0.1.6
